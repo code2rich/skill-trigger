@@ -1,0 +1,18 @@
+{
+  "name": "skill-trigger",
+  "version": "0.1.0",
+  "description": "Check SKILL.md files, estimate token usage and evaluate skill routing.",
+  "author": "fonecc",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "skill-trigger": "./bin/skill-trigger.mjs"
+  },
+  "files": ["bin", "src"],
+  "scripts": {
+    "test": "node --test"
+  }
+}
