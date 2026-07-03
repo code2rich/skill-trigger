@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { positiveTriggerText } from './lint-tokens.mjs';
 
 export function initEvals(file, skills) {
   const names = [...new Set(skills.map(skill => skill.name))];
@@ -40,7 +41,7 @@ function localRouter(catalog) {
   const index = catalog.map(({ name, description }) => ({
     name,
     terms: [...words(name)],
-    keywords: [...words(description)].filter(word => word.length > 1 && !common.has(word)),
+    keywords: [...words(positiveTriggerText(description))].filter(word => word.length > 1 && !common.has(word)),
   }));
   return query => {
     const input = words(query);

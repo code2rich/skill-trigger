@@ -17,22 +17,29 @@ export function updateReadme(file, badge) {
   if (updated !== text) writeFileSync(file, updated);
 }
 
+function formatGrade(grade, markdown) {
+  if (grade !== 'D') return grade;
+  const alert = 'D (context bloat)';
+  if (markdown) return `**${alert}** :red_circle:`;
+  const color = process.env.FORCE_COLOR === '1' || (process.stdout.isTTY && process.env.FORCE_COLOR !== '0');
+  return color && !process.env.NO_COLOR ? `\x1b[31m${alert}\x1b[0m` : alert;
+}
+
 export function formatReport(report, root, format) {
   if (format === 'json') return JSON.stringify(report, null, 2);
-  const { skills, totalEstimatedTokens, evaluation, badge } = report;
+  const { skills, totalEstimatedTokens, totalAlwaysOnTokens, evaluation, badge } = report;
   const markdown = format === 'markdown';
   const lines = markdown ? ['## skill-trigger', ''] : [];
   const bullet = markdown ? '- ' : '';
-  lines.push(`${bullet}Skills: ${skills.length} | Estimated tokens: ${totalEstimatedTokens}`);
+  lines.push(`${bullet}Skills: ${skills.length} | Estimated tokens: ${totalEstimatedTokens} (always-on + bodies) | Always-on total: ${totalAlwaysOnTokens}`);
   if (!skills.length) lines.push(`${bullet}No SKILL.md files found.`);
   for (const skill of skills) {
     const path = relative(root, skill.filePath);
-    lines.push(`${bullet}${skill.name} (${path}): ${skill.lineCount} lines, ~${skill.estimatedTokens} tokens`);
-    for (const type of ['errors', 'warnings']) {
-      for (const { code, line, message } of skill[type]) {
-        const location = line ? `${path}:${line}` : path;
-        lines.push(`  ${bullet}${type === 'errors' ? 'Error' : 'Warning'}: ${location} [${code}] ${message}`);
-      }
+    lines.push(`${bullet}${skill.name} (${path}) | Token grade: ${formatGrade(skill.grade, markdown)}`);
+    lines.push(`  ${bullet}Always-on: ${skill.alwaysOnTokens} | Body: ${skill.bodyTokens} | References (on demand): ${skill.referenceTokens}`);
+    for (const { ruleId, severity, line, message } of [...skill.errors, ...skill.warnings]) {
+      const location = line ? `${path}:${line}` : path;
+      lines.push(`  ${bullet}${severity === 'error' ? 'Error' : 'Warning'}: ${location} [${ruleId}] ${message}`);
     }
   }
   if (evaluation) {

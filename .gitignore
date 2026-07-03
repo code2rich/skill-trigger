@@ -1,9 +1,44 @@
+# Dependencies and package caches
 node_modules/
+.npm/
+.pnpm-store/
+.cache/
+.eslintcache
+
+# Build, package and test output
+/build/
 dist/
-coverage/
-*.log
 *.tgz
+/coverage/
+.nyc_output/
+/test-results/
+
+# Logs, temporary files and Node.js diagnostics
+*.log
+/tmp/
+/temp/
+*.cpuprofile
+*.heapprofile
+*.heapsnapshot
+/report.[0-9]*.json
+
+# Local configuration and secrets
 .env
 .env.*
 !.env.example
+!.env.*.example
+!.env.sample
+!.env.template
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md
+
+# Editors and OS metadata
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*.swo
+*~
 .DS_Store
+Thumbs.db

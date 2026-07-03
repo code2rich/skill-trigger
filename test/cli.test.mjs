@@ -45,7 +45,7 @@ test('prints English help, version and option errors', t => {
 test('check reports line numbers, audits remaining skills and skips missing default cases', t => {
   const root = project(t);
   addSkill(root, 'broken', 'Use for: diagrams');
-  addSkill(root, 'review', 'Review pull requests');
+  addSkill(root, 'review', 'Review pull requests when a contributor asks for feedback on a patch. Not for releases.');
   const terminal = run(root);
   assert.equal(terminal.status, 1);
   assert.match(terminal.stdout, /Error: .*SKILL\.md:3 .*UNQUOTED_COLON.*Quote the entire value/);
@@ -55,8 +55,13 @@ test('check reports line numbers, audits remaining skills and skips missing defa
   assert.equal(result.status, 1);
   const report = JSON.parse(result.stdout);
   assert.equal(report.skills.length, 2);
+  assert.equal(report.skills[0].errors[0].ruleId, 'frontmatter-valid');
+  assert.equal(report.skills[0].errors[0].severity, 'error');
   assert.equal(report.skills[1].name, 'review');
   assert.ok(report.skills[1].estimatedTokens > 0);
+  assert.equal(report.skills[1].grade, 'A');
+  assert.equal(report.skills[1].referenceTokens, 0);
+  assert.equal(report.totalAlwaysOnTokens, report.skills.reduce((n, s) => n + s.alwaysOnTokens, 0));
   assert.equal(report.totalEstimatedTokens, report.skills.reduce((n, s) => n + s.estimatedTokens, 0));
   assert.equal(report.evaluation, null);
 });
@@ -64,7 +69,7 @@ test('check reports line numbers, audits remaining skills and skips missing defa
 test('init creates runnable cases without overwriting them and README updates are idempotent', t => {
   const root = project(t);
   const dir = join(root, 'workspace');
-  addSkill(dir, 'pdf-reader', 'Read PDF files');
+  addSkill(dir, 'pdf-reader', 'Extract text from PDF files when the user asks to read a scanned document.');
   const created = run(root, 'init', 'workspace');
   assert.equal(created.status, 0, created.stderr);
   assert.match(created.stdout, /Created .*trigger-cases\.json with 2 cases\./);
@@ -90,8 +95,8 @@ test('init creates runnable cases without overwriting them and README updates ar
 
 test('custom cases expose routing collisions and strict mode fails on warnings', t => {
   const root = project(t);
-  addSkill(root, 'report', 'Create weekly reports');
-  addSkill(root, 'digest', 'Summarize weekly reports');
+  addSkill(root, 'report', 'Create weekly reports when users ask for a summary of progress. Not for invoices.');
+  addSkill(root, 'digest', 'Summarize weekly reports when users ask for an email digest. Not for invoices.');
   const cases = [{ skill: 'report', query: 'weekly reports', shouldTrigger: true }];
   const file = join(root, 'custom.json');
   writeFileSync(file, JSON.stringify({ cases }));
@@ -116,12 +121,18 @@ test('custom cases expose routing collisions and strict mode fails on warnings',
   assert.equal(run(root, '--eval', 'missing.json').status, 2);
 });
 
-test('checks Chinese skill names and routes unspaced Chinese queries with English report labels', t => {
+test('routes mixed Chinese and English queries by description, not by skill name', t => {
   const root = project(t);
-  const name = '\u{4ee3}\u{7801}\u{5ba1}\u{67e5}';
-  const query = '\u{68c0}\u{67e5}\u{9519}\u{8bef}\u{5904}\u{7406}';
-  addSkill(root, name, `${query}\u{3002}`);
-  const cases = [{ skill: name, query, shouldTrigger: true }];
+  const name = 'request-inspector';
+  const inspect = '\u{68c0}\u{67e5}';
+  const errorHandling = '\u{9519}\u{8bef}\u{5904}\u{7406}';
+  const query = `\u{8bf7}${inspect}API${errorHandling}\u{3002}`;
+  const description = `Use when developers ask to ${inspect} api ${errorHandling} for incoming HTTP requests.`;
+  addSkill(root, name, description);
+  const cases = [
+    { skill: name, query, shouldTrigger: true },
+    { skill: name, query: 'Write an API tutorial.', shouldTrigger: false },
+  ];
   writeFileSync(join(root, 'cases.json'), JSON.stringify({ cases }));
   const args = ['check', '--strict', '--eval', 'cases.json', '--badge'];
   const result = run(root, ...args, '--format', 'json');
@@ -129,12 +140,47 @@ test('checks Chinese skill names and routes unspaced Chinese queries with Englis
   const { skills, evaluation, badge } = JSON.parse(result.stdout);
   assert.equal(skills[0].name, name);
   assert.equal(skills[0].dirName, name);
+  assert.equal(skills[0].frontmatter.description, description);
   assert.deepEqual(evaluation.cases[0].matches, [name]);
+  assert.deepEqual(evaluation.cases[1].matches, []);
   assert.equal(evaluation.cases[0].query, query);
   assert.match(badge, /skill--trigger-100%25-brightgreen/);
   const terminal = run(root, ...args);
   assert.ok(terminal.stdout.includes(name));
   assert.match(terminal.stdout, /Positive cases triggered: 1\/1/);
+});
+
+test('local routing ignores excluded tasks in English and Chinese descriptions', async () => {
+  const release = '\u{53d1}\u{5e03}\u{516c}\u{544a}';
+  const notFor = '\u{4e0d}\u{9002}\u{7528}\u{4e8e}';
+  const description = `Not for release announcements. Review code changes when a patch needs feedback. ${notFor}${release}\u{3002}`;
+  const skill = { name: 'inspector', frontmatter: { description }, errors: [] };
+  const result = await evaluate([skill], [
+    { skill: skill.name, query: 'Draft release announcements.', shouldTrigger: false },
+    { skill: skill.name, query: release, shouldTrigger: false },
+    { skill: skill.name, query: 'Review code changes.', shouldTrigger: true },
+  ], 'local');
+  assert.equal(result.passed, 3);
+});
+
+test('shows the three token budgets and highlights grade D only in formatted reports', t => {
+  const root = project(t);
+  const dir = join(root, 'skills', 'review');
+  mkdirSync(join(dir, 'references'), { recursive: true });
+  writeFileSync(join(dir, 'references', 'notes.md'), 'abcd');
+  const description = 'Review the code when a maintainer requests feedback on a patch.';
+  writeFileSync(join(dir, 'SKILL.md'), `---\nname: review\ndescription: ${description}\n---\n${'a'.repeat(28004)}`);
+  const terminal = spawnSync(process.execPath, [bin], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, FORCE_COLOR: '1', NO_COLOR: '' },
+  });
+  assert.equal(terminal.status, 0, terminal.stderr);
+  assert.match(terminal.stdout, /Token grade: \x1b\[31mD \(context bloat\)\x1b\[0m/);
+  assert.match(terminal.stdout, /Always-on: \d+ .*Body: 7001 .*References \(on demand\): 1/);
+  const markdown = run(root, '--format', 'markdown');
+  assert.match(markdown.stdout, /\*\*D \(context bloat\)\*\*/);
+  assert.doesNotMatch(markdown.stdout, /\x1b/);
+  const json = run(root, '--format', 'json');
+  assert.equal(JSON.parse(json.stdout).skills[0].grade, 'D');
 });
 
 test('LLM mode sends only candidate names, descriptions and the query once per distinct query', async t => {

@@ -48,7 +48,8 @@ export function parseFrontmatter(source) {
   const lineCount = lines.length - Number(lines.at(-1) === '');
   const frontmatter = {};
   const errors = [];
-  const result = { frontmatter, body: text, lineCount, errors };
+  const locations = { fields: {}, body: 1 };
+  const result = { frontmatter, body: text, lineCount, errors, locations };
   if (!delimiter.test(lines[0])) {
     errors.push({ code: 'MISSING_FRONTMATTER', line: 1, message: 'Missing frontmatter. Start the file with "---".' });
     return result;
@@ -59,6 +60,7 @@ export function parseFrontmatter(source) {
     return result;
   }
   result.body = lines.slice(end + 1).join('\n');
+  locations.body = end + 2;
 
   const stack = [{ indent: 0, fields: frontmatter }];
   for (let i = 1; i < end; i++) {
@@ -82,6 +84,7 @@ export function parseFrontmatter(source) {
       errors.push({ code: 'DUPLICATE_KEY', line, message: `Duplicate field: ${key}.` });
       continue;
     }
+    if (indent === 0) locations.fields[key] = line;
     const scalar = (match[2] ?? '').trimEnd();
     if (/^["']/.test(scalar)) {
       try {
@@ -116,17 +119,21 @@ export function parseFrontmatter(source) {
   return result;
 }
 
-export function extractMarkdownLinks(body) {
-  const paths = new Set();
+function markdownLinkLines(body, firstLine) {
+  const paths = new Map();
+  let lineNumber = firstLine - 1;
   const inline = /\[[^\[\]]*\]\(\s*(?:<([^>]+)>|((?:[^\s()\\]|\\.|\([^()]*\))+))(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/g;
   const definition = /^ {0,3}\[[^\[\]]+\]:\s*(?:<([^>]+)>|(\S+))/;
   function addPath(match) {
     const path = (match[1] ?? match[2]).split(/[?#]/, 1)[0].replace(/\\([()])/g, '$1');
-    if (path && !/^(?:[a-z][\w+.-]*:|[\/\\]|~\/)/i.test(path)) paths.add(path);
+    if (path && !/^(?:[a-z][\w+.-]*:|[\/\\]|~\/)/i.test(path) && !paths.has(path)) {
+      paths.set(path, lineNumber);
+    }
   }
 
   let fence;
   for (const line of body.split('\n')) {
+    lineNumber++;
     const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
     if (fence) {
       if (marker?.startsWith(fence) && line.trim() === marker) fence = undefined;
@@ -141,12 +148,17 @@ export function extractMarkdownLinks(body) {
     if (ref) addPath(ref);
     for (const match of prose.matchAll(inline)) addPath(match);
   }
-  return [...paths];
+  return paths;
+}
+
+export function extractMarkdownLinks(body) {
+  return [...markdownLinkLines(body, 1).keys()];
 }
 
 export function readSkill(filePath) {
   const source = readFileSync(filePath, 'utf8');
   const parsed = parseFrontmatter(source);
+  parsed.locations.links = markdownLinkLines(parsed.body, parsed.locations.body);
   const dirName = basename(dirname(filePath));
   const name = parsed.frontmatter.name;
   return {
@@ -154,7 +166,7 @@ export function readSkill(filePath) {
     dirName,
     filePath,
     ...parsed,
-    markdownLinks: extractMarkdownLinks(parsed.body),
+    markdownLinks: [...parsed.locations.links.keys()],
     source,
   };
 }
