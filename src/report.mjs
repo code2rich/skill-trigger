@@ -25,6 +25,45 @@ function formatGrade(grade, markdown) {
   return color && !process.env.NO_COLOR ? `\x1b[31m${alert}\x1b[0m` : alert;
 }
 
+function table(headers, rows, markdown) {
+  const cells = [headers, ...rows].map(row => row.map(value => String(value).replace(/\s+/g, ' ')));
+  if (markdown) {
+    cells.splice(1, 0, headers.map(() => '---'));
+    return cells.map(row => `| ${row.map(value => value.replaceAll('|', '\\|')).join(' | ')} |`);
+  }
+  const widths = headers.map((_, i) => cells.reduce((max, row) => Math.max(max, row[i].length), 0));
+  return cells.map(row => row.map((value, i) => value.padEnd(widths[i])).join('  ').trimEnd());
+}
+
+const percent = n => `${(100 * n).toFixed(1)}%`;
+
+function formatEvaluation(evaluation, markdown) {
+  const { mode, total, passed, accuracy, precision, recall, f1, fpr, positive, negative, perSkill, collisions } = evaluation;
+  const router = mode === 'local' ? `Local threshold: ${evaluation.threshold.toFixed(3)}`
+    : `Provider: ${evaluation.provider}${evaluation.model ? ` (${evaluation.model})` : ''}`;
+  const lines = [
+    '', router,
+    `Trigger accuracy (${mode}): ${passed}/${total} (${percent(accuracy)})`,
+    `Precision: ${percent(precision)} | Recall: ${percent(recall)} | F1: ${percent(f1)} | FPR: ${percent(fpr)}`,
+  ];
+  if (positive.total) lines.push(`Positive cases triggered: ${positive.passed}/${positive.total}`);
+  if (negative.total) lines.push(`Negative cases correctly rejected: ${negative.passed}/${negative.total}`);
+  if (markdown) {
+    for (let i = 1; i < lines.length; i++) lines[i] = `- ${lines[i]}`;
+  }
+  lines.push('', ...table(
+    ['Skill', 'TP', 'FP', 'FN', 'Precision', 'Recall'],
+    perSkill.map(s => [s.name, s.tp, s.fp, s.fn, percent(s.precision), percent(s.recall)]), markdown,
+  ));
+  if (collisions.length) {
+    lines.push('', `${markdown ? '### ' : ''}Collision matrix`, '', ...table(
+      ['Case', 'Expected', 'Actual', 'Prompt'],
+      collisions.map(c => [c.id, c.expectedSkill, c.actualSkill, c.prompt]), markdown,
+    ));
+  }
+  return lines;
+}
+
 export function formatReport(report, root, format) {
   if (format === 'json') return JSON.stringify(report, null, 2);
   const { skills, totalEstimatedTokens, totalAlwaysOnTokens, evaluation, badge } = report;
@@ -42,18 +81,12 @@ export function formatReport(report, root, format) {
       lines.push(`  ${bullet}${severity === 'error' ? 'Error' : 'Warning'}: ${location} [${ruleId}] ${message}`);
     }
   }
-  if (evaluation) {
-    const { mode, total, passed, accuracy, positive, negative, cases, collisions } = evaluation;
-    lines.push(`${bullet}Trigger accuracy (${mode}): ${passed}/${total} (${(accuracy * 100).toFixed(1)}%)`);
-    if (positive.total) lines.push(`  ${bullet}Positive cases triggered: ${positive.passed}/${positive.total}`);
-    if (negative.total) lines.push(`  ${bullet}Negative cases correctly rejected: ${negative.passed}/${negative.total}`);
-    for (const sample of cases.filter(c => !c.passed)) {
-      lines.push(`  ${bullet}${sample.shouldTrigger ? 'False negative' : 'False positive'} for ${sample.skill}: ${sample.query}`);
-    }
-    for (const { query, matches } of collisions) {
-      lines.push(`  ${bullet}Routing collision: ${query} (${matches.join(', ')})`);
-    }
+  for (const { skills: pair, similarity } of report.overlaps) {
+    lines.push(`${bullet}Description overlap warning: ${pair.join(' and ')} may compete for prompts (${percent(similarity)} Jaccard).`);
   }
+  if (evaluation) lines.push(...formatEvaluation(evaluation, markdown));
+  else lines.push(`${bullet}${report.hint}`);
+  lines.push('', `${bullet}Overall score: ${report.score}/100 (${report.grade})`);
   if (badge) lines.push('', badge);
   return lines.join('\n');
 }

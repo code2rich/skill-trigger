@@ -2,7 +2,7 @@
 
 [Read in Simplified Chinese](./README.zh-CN.md)
 
-Check `SKILL.md` files, estimate their token usage and test which skills match a query. `skill-trigger` reports missed triggers, false positives and queries that match more than one skill. It runs locally by default with Node.js 20 or later and no third-party packages.
+Check `SKILL.md` files, measure their token footprint and test whether each prompt selects the right skill or none at all. `skill-trigger` flags competing descriptions, missed triggers and false positives. It runs offline by default with Node.js 20 or later and no third-party packages.
 
 ## Quick start
 
@@ -67,21 +67,51 @@ Grade D flags context bloat when either limit for C is exceeded. It does not fai
 
 ## Evaluate routing
 
-An evaluation file can contain a `cases` array as shown below, or be an array of cases directly.
+Save cases in `evals/trigger-cases.json` as a JSON array or an object with a `cases` array. Each `prompt` expects one skill name in `expectedSkill`, or `null` or `"NONE"` if no skill should trigger.
 
 ```json
 {
   "cases": [
-    { "skill": "code-review", "query": "Review code changes in this patch.", "shouldTrigger": true },
-    { "skill": "code-review", "query": "Draft a release announcement.", "shouldTrigger": false }
+    { "id": "review", "prompt": "Review code changes in this patch.", "expectedSkill": "code-review", "type": "positive" },
+    { "id": "release", "prompt": "Draft release notes.", "expectedSkill": null, "type": "negative" }
   ]
 }
 ```
 
-Each case checks whether the named skill was selected. The report shows overall accuracy and separate results for positive and negative cases. A **routing collision** means that more than one skill matched the same query.
+`id` and `type` are optional. IDs must be unique, non-empty strings and default to `case-1`, `case-2`, etc. The type must match the expected outcome: `positive` for a known skill and `negative` for no skill. Legacy `skill`, `query`, `shouldTrigger` cases are also accepted: `false` now expects `NONE`. The router makes one decision per distinct prompt and scores every case in file order.
 
-- `local` matches words in skill names and descriptions. It uses `Intl.Segmenter` for mixed Chinese and English queries and skips keywords in exclusions such as "Not for release notes."
-- `llm` requires `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL`. For each distinct query, it sends the query and candidate names and descriptions to the Anthropic Messages API. It does not send skill bodies or expected answers.
+### Local routing
+
+The default router splits camelCase and kebab-case, normalizes common English word endings and uses `Intl.Segmenter` for mixed Chinese and English text. It ranks skill names and descriptions with BM25, boosts name and phrase matches, and penalizes terms in `Do not use for`, `Not for` and `Exclude` clauses. A complete exclusion vetoes the match.
+
+The highest positive score at or above the cutoff wins. The automatic cutoff is 1.5 times the inverse document frequency of a term unique to one skill. Use `--threshold 1.2` to set an absolute score, not a probability. Increase it to reduce false positives. Equal scores break by skill name.
+
+A **description overlap warning** reports pairs whose positive description terms have a Jaccard similarity above 0.45, even without cases. It does not count as a failed prediction. `--strict` treats it as a failure.
+
+### LLM routing
+
+```sh
+node bin/skill-trigger.mjs ./my-project --mode llm --provider openai
+node bin/skill-trigger.mjs ./my-project --mode llm --provider cli --cmd "claude -p"
+```
+
+Set the provider's key in your environment. Without `--provider`, `--cmd` selects `cli`; otherwise the first configured key in the table wins. Use `OPENAI_MODEL`, `ANTHROPIC_MODEL` or `GEMINI_MODEL` to change the default model. `--model` takes precedence.
+
+| Provider | Key | Default model |
+| --- | --- | --- |
+| `openai` | `OPENAI_API_KEY` | `gpt-4o-mini` |
+| `anthropic` | `ANTHROPIC_API_KEY` | `claude-haiku-4-5-20251001` |
+| `gemini` | `GEMINI_API_KEY` | `gemini-2.5-flash` |
+
+For an OpenAI-compatible endpoint, set `OPENAI_BASE_URL` to its API root, e.g. `https://openrouter.ai/api/v1`, `https://api.deepseek.com/v1` or `http://localhost:11434/v1`. For Ollama, set `OPENAI_API_KEY=ollama` and pass a locally installed model name.
+
+The router sends only candidate names, descriptions and the current prompt, never skill bodies or expected answers. The `cli` provider accepts a command that reads instructions and JSON from stdin without shell expansion. It needs no API key. All providers must return a single JSON object such as `{"selectedSkill":"code-review","confidence":0.93,"reason":"The user requested a patch review."}`. A timeout or invalid response stops the run rather than counting as a missed trigger.
+
+### Metrics and grades
+
+Accuracy measures exact selections. The collision matrix lists each failed case with its prompt, expected skill and actual winner. Selecting B instead of A counts as one miss for A and one false positive for B. Precision, recall and F1 use the pooled skill counts. False positive rate (FPR) is the fraction of negative cases that triggered any skill. Metrics with a zero denominator are reported as zero.
+
+With cases, the project score gives 30 points for zero lint errors, 20 for token efficiency and 50 for F1. Without cases the weights are 60 and 40 for lint and tokens. Token efficiency averages the per-skill grades (A: 100%, B: 75%, C: 50%, D: 25%). The rounded score determines the project grade: A+ at 95, A at 90, B at 80, C at 70 and F below 70.
 
 ## CLI reference
 
@@ -94,12 +124,18 @@ skill-trigger init [dir] [options]
 
 | Option | Behavior |
 | --- | --- |
-| `--eval <path>` | Read or create a custom evaluation file. |
+| `--eval <path>` | Read or create a case file. Defaults to `evals/trigger-cases.json`. |
 | `--mode local\|llm` | Select a router. Defaults to `local`. |
+| `--threshold <score>` | Set a non-negative minimum local score. Defaults to automatic calibration. |
+| `--provider <name>` | Select `openai`, `anthropic`, `gemini` or `cli` in LLM mode. |
+| `--model <name>` | Override the API provider's model. |
+| `--cmd <command>` | Run a CLI router, e.g. `--cmd "claude -p"`. |
+| `--concurrency <count>` | Limit concurrent requests. Defaults to `3`. |
+| `--timeout <ms>` | Limit each LLM request or CLI process to `30000` ms by default. |
 | `--format terminal\|markdown\|json` | Select the output format. Defaults to `terminal`. |
 | `--badge` | Include a Markdown badge with the check status or trigger accuracy. |
 | `--update-readme <path>` | Insert or replace the badge in an existing README. |
-| `--strict` | Also fail on warnings, routing collisions or an empty scan. |
+| `--strict` | Also fail on lint warnings, description overlaps or an empty scan. |
 | `-h`, `--help` | Show help. |
 | `-v`, `--version` | Print the version. |
 

@@ -1,0 +1,261 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { evaluate, scoreProject } from '../src/evaluator.mjs';
+import { normalizeCases } from '../src/evals.mjs';
+import { createLocalRouter, descriptionOverlaps, tokenize } from '../src/router-local.mjs';
+import { createLLMRouter } from '../src/router-llm.mjs';
+
+const catalog = [
+  { name: 'lint', description: 'Check source files for formatting errors and style violations.' },
+  { name: 'notes', description: 'Draft release announcements from the changelog.' },
+];
+const decision = { selectedSkill: 'lint', confidence: 0.9, reason: 'The prompt requests a style check.' };
+const openai = { OPENAI_API_KEY: 'mock-key' };
+const completion = text => Response.json({ choices: [{ finish_reason: 'stop', message: { content: text } }] });
+
+test('accepts both case file formats, null, NONE and legacy starter files', async () => {
+  const cases = [
+    { id: 'p', prompt: 'Check source files for style violations.', expectedSkill: 'lint', type: 'positive' },
+    { id: 'n1', prompt: 'Plan a holiday.', expectedSkill: null, type: 'negative' },
+    { id: 'n2', prompt: 'Compute 17 + 25.', expectedSkill: 'NONE', type: 'negative' },
+  ];
+  const array = await evaluate(catalog, cases);
+  assert.deepEqual(array, await evaluate(catalog, { cases }));
+  assert.equal(array.accuracy, 1);
+  assert.deepEqual(array.cases.map(c => c.selectedSkill), ['lint', 'NONE', 'NONE']);
+  const legacy = await evaluate(catalog, [{ skill: 'lint', query: 'Use lint.', shouldTrigger: true }]);
+  assert.equal(legacy.passed, 1);
+  assert.equal(await evaluate(catalog, []), null);
+});
+
+test('rejects malformed cases before starting any requests', async () => {
+  const sample = { id: 'valid', prompt: 'Run lint.', expectedSkill: 'lint' };
+  for (const bad of [null, {}, { ...sample, id: 'valid' }, { ...sample, id: 'bad', type: 'negative' },
+    { prompt: ' ', expectedSkill: null }, { prompt: 'x', expectedSkill: 'unknown' }, { prompt: 'x' }]) {
+    await assert.rejects(evaluate(catalog, [sample, bad], { mode: 'llm', env: {} }), /cases\[1\]/);
+  }
+  assert.throws(() => normalizeCases({ cases: {} }, new Set()), /cases array/);
+});
+
+test('normalizes camelCase, acronyms, kebab-case, inflections and stopwords', () => {
+  assert.deepEqual(tokenize('Please use parseHTTPResponse'), tokenize('parse-http-response'));
+  assert.deepEqual(tokenize('reviewing codeChanges'), tokenize('review code-changes'));
+  assert.deepEqual(tokenize('migrations'), tokenize('migrating'));
+  assert.deepEqual(tokenize('the and for this skill'), []);
+  assert.notDeepEqual(tokenize('MySQL'), tokenize('PostgreSQL'));
+});
+
+test('BM25 rewards adjacent phrases and resolves ties independently of catalog order', () => {
+  const one = { name: 'alpha', description: 'Weekly project reports and estimates' };
+  const two = { name: 'beta', description: 'Weekly reports and project estimates' };
+  const { route } = createLocalRouter([one, two]);
+  assert.equal(route('weeklyReports').selectedSkill, 'beta');
+  for (const skills of [[one, two], [two, one]]) {
+    assert.equal(createLocalRouter(skills, { threshold: 0 }).route('weekly').selectedSkill, 'alpha');
+  }
+  assert.equal(createLocalRouter([one], { threshold: 0 }).route('ocean').selectedSkill, 'NONE');
+});
+
+test('the cutoff is calibrated per catalog, inclusive and configurable', () => {
+  const local = createLocalRouter(catalog);
+  assert.ok(local.threshold > 0);
+  assert.notEqual(local.threshold, createLocalRouter(catalog.slice(0, 1)).threshold);
+  const { score } = local.route('Use lint');
+  assert.equal(createLocalRouter(catalog, { threshold: score }).route('Use lint').selectedSkill, 'lint');
+  assert.equal(createLocalRouter(catalog, { threshold: score + 0.01 }).route('Use lint').selectedSkill, 'NONE');
+  assert.throws(() => createLocalRouter(catalog, { threshold: -1 }), /threshold/);
+});
+
+test('exclusions lower partial scores and veto full matches without suppressing other products', () => {
+  for (const boundary of ['Do not use for', 'Not for', 'Exclude']) {
+    const skill = { name: 'schema-upgrade', description: 'Migrate PostgreSQL database schemas.' };
+    const plain = createLocalRouter([skill]);
+    const guarded = createLocalRouter([{ ...skill, description: `${skill.description} ${boundary} MySQL migrations.` }]);
+    const prompt = 'Migrate PostgreSQL database schemas.';
+    assert.equal(guarded.route(prompt).selectedSkill, skill.name);
+    assert.ok(guarded.route(prompt).score < plain.route(prompt).score);
+    assert.equal(guarded.route('Use schemaUpgrade for MySQL migrations').selectedSkill, 'NONE');
+  }
+});
+
+test('Chinese exclusion clauses veto even an explicit skill name', () => {
+  const release = '\u{53d1}\u{5e03}\u{516c}\u{544a}';
+  const boundaries = ['\u{4e0d}\u{9002}\u{7528}\u{4e8e}', '\u{4e0d}\u{8981}\u{7528}\u{4e8e}', '\u{8bf7}\u{52ff}\u{7528}\u{4e8e}'];
+  for (const boundary of boundaries) {
+    const description = `Review code changes. ${boundary}${release}\u{3002}`;
+    const { route } = createLocalRouter([{ name: 'code-review', description }], { threshold: 0 });
+    assert.equal(route('/code-review patch').selectedSkill, 'code-review');
+    assert.equal(route(`/code-review ${release}`).selectedSkill, 'NONE');
+  }
+});
+
+test('recognizes explicit invocations without routing ordinary stopwords', () => {
+  const { route } = createLocalRouter([
+    { name: 'trigger', description: 'Inspect database events.' },
+    { name: 'a', description: 'Convert audio files.' },
+  ]);
+  assert.equal(route('Use trigger.').selectedSkill, 'trigger');
+  assert.equal(route('Use a.').selectedSkill, 'a');
+  assert.equal(route('Use a calculator.').selectedSkill, 'NONE');
+  assert.equal(route('What can trigger a storm?').selectedSkill, 'NONE');
+});
+
+test('static overlap uses only positive description terms and a strict Jaccard cutoff', () => {
+  const words = Array.from({ length: 20 }, (_, i) => `word${i}`);
+  const a = { name: 'alpha', description: words.slice(0, 14).join(' ') };
+  const b = { name: 'beta', description: words.slice(5).join(' ') };
+  assert.deepEqual(descriptionOverlaps([a, b]), []);
+  b.description = words.slice(4).join(' ');
+  assert.deepEqual(descriptionOverlaps([a, b]), [{ skills: ['alpha', 'beta'], similarity: 0.5 }]);
+  b.description = `Other content. Not for ${a.description}`;
+  assert.deepEqual(descriptionOverlaps([a, b]), []);
+});
+
+test('counts a wrong winner as both a false positive and a miss, not two failed cases', async () => {
+  const result = await evaluate(catalog, [
+    { id: 'ok-lint', prompt: 'Use lint', expectedSkill: 'lint' },
+    { id: 'ok-notes', prompt: 'Use notes', expectedSkill: 'notes' },
+    { id: 'wrong', prompt: 'Use notes', expectedSkill: 'lint' },
+    { id: 'miss', prompt: 'Book a hotel', expectedSkill: 'notes' },
+    { id: 'extra', prompt: 'Use notes', expectedSkill: null },
+    { id: 'quiet', prompt: 'Book a hotel', expectedSkill: null },
+    { id: 'quiet-2', prompt: 'Draw a tree', expectedSkill: 'NONE' },
+  ]);
+  assert.deepEqual([result.tp, result.fp, result.fn, result.tn], [2, 2, 2, 2]);
+  assert.equal(result.accuracy, 4 / 7);
+  assert.equal(result.precision, 0.5);
+  assert.equal(result.recall, 0.5);
+  assert.equal(result.f1, 0.5);
+  assert.equal(result.fpr, 1 / 3);
+  assert.deepEqual(result.perSkill, [
+    { name: 'lint', tp: 1, fp: 0, fn: 1, precision: 1, recall: 0.5 },
+    { name: 'notes', tp: 1, fp: 2, fn: 1, precision: 1 / 3, recall: 0.5 },
+  ]);
+  assert.deepEqual(result.collisions.map(c => [c.id, c.expectedSkill, c.actualSkill]), [
+    ['wrong', 'lint', 'notes'], ['miss', 'notes', 'NONE'], ['extra', 'NONE', 'notes'],
+  ]);
+});
+
+test('scores projects with and without evaluations and handles zero denominators', async () => {
+  const miss = await evaluate(catalog, [{ prompt: 'Fly a kite', expectedSkill: 'notes' }]);
+  assert.deepEqual([miss.precision, miss.recall, miss.f1, miss.fpr], [0, 0, 0, 0]);
+  const clean = [{ grade: 'A', errors: [] }];
+  assert.deepEqual(scoreProject(clean, { f1: 0.9 }), { score: 95, grade: 'A+' });
+  assert.deepEqual(scoreProject(clean, { f1: 0.8 }), { score: 90, grade: 'A' });
+  assert.deepEqual(scoreProject(clean, { f1: 0.6 }), { score: 80, grade: 'B' });
+  assert.deepEqual(scoreProject(clean, { f1: 0.4 }), { score: 70, grade: 'C' });
+  assert.deepEqual(scoreProject(clean, miss), { score: 50, grade: 'F' });
+  assert.deepEqual(scoreProject(clean, null), { score: 100, grade: 'A+' });
+  assert.equal(scoreProject([...clean, { grade: 'C', errors: [] }], null).score, 90);
+  assert.equal(scoreProject([{ grade: 'A', errors: [{}] }], { f1: 1 }).score, 70);
+  assert.equal(scoreProject([{ grade: 'B', errors: [{}] }], null).score, 30);
+  assert.equal(scoreProject([], null).score, 0);
+});
+
+test('OpenAI uses the configured base URL, default model and only the public catalog', async () => {
+  const skills = catalog.map(s => ({ ...s, body: 'private notes', metadata: { key: 'private' } }));
+  const router = createLLMRouter(skills, {
+    env: { ...openai, OPENAI_BASE_URL: 'http://localhost:11434/v1/' },
+    fetch: async (url, request) => {
+      assert.equal(url, 'http://localhost:11434/v1/chat/completions');
+      assert.equal(request.headers.Authorization, 'Bearer mock-key');
+      const { model, messages } = JSON.parse(request.body);
+      assert.equal(model, 'gpt-4o-mini');
+      assert.match(messages[0].content, /selectedSkill.*confidence.*reason/);
+      assert.deepEqual(JSON.parse(messages[1].content), { catalog, prompt: 'Check style.' });
+      return completion(JSON.stringify(decision));
+    },
+  });
+  assert.equal(router.provider, 'openai');
+  assert.deepEqual(await router.route('Check style.'), decision);
+});
+
+test('explicit Gemini and model choices take precedence over detected keys', async () => {
+  const none = { ...decision, selectedSkill: 'NONE', reason: 'No matching skill.' };
+  const router = createLLMRouter(catalog, {
+    provider: 'gemini', model: 'test-flash', env: { ...openai, GEMINI_API_KEY: 'gemini-key' },
+    fetch: async (url, { headers, body }) => {
+      assert.match(url, /models\/test-flash:generateContent$/);
+      assert.doesNotMatch(url, /gemini-key/);
+      assert.equal(headers['x-goog-api-key'], 'gemini-key');
+      const data = JSON.parse(body);
+      assert.equal(data.generationConfig.responseMimeType, 'application/json');
+      assert.deepEqual(JSON.parse(data.contents[0].parts[0].text).catalog, catalog);
+      return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(none) }] } }] });
+    },
+  });
+  assert.deepEqual(await router.route('Plan a meal.'), none);
+});
+
+test('rejects missing keys, failed HTTP requests and incomplete or invalid router decisions', async () => {
+  assert.throws(() => createLLMRouter(catalog, { env: {} }), /export OPENAI_API_KEY/);
+  assert.throws(() => createLLMRouter(catalog, { provider: 'anthropic', env: openai }), /export ANTHROPIC_API_KEY/);
+  assert.throws(() => createLLMRouter(catalog, { provider: 'cli' }), /--cmd/);
+  for (const [reply, message] of [
+    [new Response('private error', { status: 429 }), /HTTP 429/],
+    [Response.json({ choices: [] }), /no router decision/],
+    [Response.json({ choices: [{ finish_reason: 'length' }] }), /stopped/],
+    [completion('not JSON'), /JSON object/],
+    [completion(JSON.stringify({ ...decision, selectedSkill: 'unknown' })), /unknown skill/],
+    [completion(JSON.stringify({ ...decision, confidence: 1.1 })), /confidence/],
+    [completion(JSON.stringify({ ...decision, confidence: '0.9' })), /confidence/],
+    [completion(JSON.stringify({ ...decision, reason: '' })), /reason/],
+  ]) {
+    const router = createLLMRouter(catalog, { env: openai, fetch: async () => reply });
+    await assert.rejects(router.route('Check style.'), message);
+  }
+});
+
+test('per-prompt timeout aborts a stalled request instead of counting a false negative', async () => {
+  let signal;
+  const options = {
+    mode: 'llm', env: openai, timeout: 20,
+    fetch: (_url, request) => {
+      signal = request.signal;
+      return new Promise(() => {});
+    },
+  };
+  await assert.rejects(evaluate(catalog, [{ id: 'slow', prompt: 'x', expectedSkill: 'lint' }], options), /Case slow: Router timed out/);
+  assert.equal(signal.aborted, true);
+});
+
+test('limits concurrent requests, reuses decisions and preserves case order', async () => {
+  const cases = Array.from({ length: 9 }, (_, i) => ({ prompt: `Prompt ${i % 8}`, expectedSkill: 'lint' }));
+  for (const concurrency of [undefined, 2]) {
+    let active = 0, peak = 0, count = 0;
+    const result = await evaluate(catalog, cases, {
+      mode: 'llm', env: openai, concurrency,
+      fetch: async (_url, { body }) => {
+        count++;
+        peak = Math.max(peak, ++active);
+        await new Promise(resolve => setImmediate(resolve));
+        active--;
+        const { prompt } = JSON.parse(JSON.parse(body).messages[1].content);
+        return completion(JSON.stringify({ ...decision, reason: prompt }));
+      },
+    });
+    assert.equal(count, 8);
+    assert.equal(peak, concurrency ?? 3);
+    assert.deepEqual(result.cases.map(c => c.reason), cases.map(c => c.prompt));
+  }
+});
+
+test('CLI provider passes prompt data on stdin and parses the subprocess decision', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'skill-cli-provider-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const script = join(root, 'test router.mjs');
+  writeFileSync(script, `
+    let input = '';
+    process.stdin.setEncoding('utf8');
+    for await (const chunk of process.stdin) input += chunk;
+    const data = JSON.parse(input.trimEnd().split('\\n').at(-1));
+    if (process.argv[2] !== '-p' || process.argv.length !== 3) process.exit(1);
+    console.log(JSON.stringify({ selectedSkill: data.catalog[0].name, confidence: 1, reason: data.prompt }));
+  `);
+  const prompt = 'Write $HOME | literal text';
+  const router = createLLMRouter(catalog, { provider: 'cli', cmd: `"${process.execPath}" "${script}" -p` });
+  assert.deepEqual(await router.route(prompt), { selectedSkill: 'lint', confidence: 1, reason: prompt });
+});

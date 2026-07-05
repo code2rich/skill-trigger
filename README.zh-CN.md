@@ -2,7 +2,7 @@
 
 [English](./README.md)
 
-检查 `SKILL.md` 规范、估算 Token 占用，并用真实查询测试 Skill 是否会被触发。`skill-trigger` 会报告漏触发、误触发，以及同一查询同时命中多个 Skill 的路由冲突。默认在本地运行，只需 Node.js 20 或更高版本，无需安装第三方包。
+检查 `SKILL.md` 规范、估算 Token 占用，并判断每条查询应触发哪个 Skill，或不触发任何 Skill。`skill-trigger` 会报告描述重叠、漏触发、误触发和错选。默认离线运行，只需 Node.js 20 或更高版本，无需安装第三方包。
 
 ## 快速开始
 
@@ -67,21 +67,51 @@ metadata:
 
 ## 评测触发与路由
 
-评测文件可以是包含 `cases` 数组的对象，也可以直接使用样本数组。
+将评测用例保存到 `evals/trigger-cases.json`，可以直接使用 JSON 数组，也可以用包含 `cases` 数组的对象。每条 `prompt` 只能有一个期望结果。将 `expectedSkill` 设为目标 Skill 的名称，或用 `null`、`"NONE"` 表示不应触发任何 Skill。
 
 ```json
 {
   "cases": [
-    { "skill": "code-review", "query": "请审查这次代码改动。", "shouldTrigger": true },
-    { "skill": "code-review", "query": "帮我起草一份发布公告。", "shouldTrigger": false }
+    { "id": "review", "prompt": "请审查这次代码改动。", "expectedSkill": "code-review", "type": "positive" },
+    { "id": "release", "prompt": "帮我起草一份发布公告。", "expectedSkill": null, "type": "negative" }
   ]
 }
 ```
 
-每条样本判断指定 Skill 是否应被选中。报告提供总准确率、正样本命中数和负样本正确拒绝数。同一查询命中多个 Skill 时，报告会列出发生**路由冲突**的查询和 Skill 名称。
+`id` 和 `type` 均可省略。`id` 必须是唯一的非空字符串，默认按顺序生成 `case-1`、`case-2` 等编号。`type` 必须与期望结果一致：已知 Skill 对应 `positive`，不触发对应 `negative`。也可以读取旧版 `skill`、`query`、`shouldTrigger` 格式，其中 `false` 现在表示期望 `NONE`。同一查询只路由一次，但每条样本都按原始顺序独立计分。
 
-- `local`：基于名称和描述中的词匹配，使用 `Intl.Segmenter` 对中英混排查询分词，并排除“不适用于撰写发布公告”这类否定语句中的关键词。
-- `llm`：需要环境变量 `ANTHROPIC_API_KEY` 和 `ANTHROPIC_MODEL`。每个不同的查询只请求一次 Anthropic Messages API，提交查询及候选 Skill 的名称和描述，不提交正文或预期答案。
+### 离线路由
+
+默认路由器拆分驼峰式和连字符命名，归一化常见英文词尾，并使用 `Intl.Segmenter` 处理不带空格的中英混排文本。它用 BM25 对名称和描述打分，为名称与相邻短语匹配加分，对 `Do not use for`、`Not for`、`Exclude` 或“不适用于”等排除短语中的词扣分。完整命中排除短语时，该 Skill 不会被选中。
+
+得分最高、为正且达到阈值的 Skill 胜出，否则返回 `NONE`。默认阈值是仅出现于一个 Skill 的词所对应的逆文档频率的 1.5 倍。`--threshold 1.2` 设置的是绝对分值而非概率。调高阈值可以减少误触发。同分时按 Skill 名称排序。
+
+即使没有样本，工具也会检查每对 Skill 的正向描述词汇。如果 Jaccard 相似度超过 0.45，就会发出**描述重叠预警**。预警不计入预测失败次数，但会让 `--strict` 检查失败。
+
+### LLM 路由
+
+```sh
+node bin/skill-trigger.mjs ./my-project --mode llm --provider openai
+node bin/skill-trigger.mjs ./my-project --mode llm --provider cli --cmd "claude -p"
+```
+
+通过环境变量配置密钥。未指定 `--provider` 时，若传入 `--cmd` 则使用 `cli`，否则按下表顺序选择第一个已配置密钥的服务。可通过 `OPENAI_MODEL`、`ANTHROPIC_MODEL` 或 `GEMINI_MODEL` 更改默认模型。命令行参数 `--model` 优先级最高。
+
+| 服务 | 环境变量 | 默认模型 |
+| --- | --- | --- |
+| `openai` | `OPENAI_API_KEY` | `gpt-4o-mini` |
+| `anthropic` | `ANTHROPIC_API_KEY` | `claude-haiku-4-5-20251001` |
+| `gemini` | `GEMINI_API_KEY` | `gemini-2.5-flash` |
+
+使用 OpenAI 兼容服务时，将 `OPENAI_BASE_URL` 设为 API 根地址，例如 `https://openrouter.ai/api/v1`、`https://api.deepseek.com/v1` 或 `http://localhost:11434/v1`。本地 Ollama 可设置 `OPENAI_API_KEY=ollama`，再用 `--model` 指定已安装的模型。
+
+评测器只发送候选 Skill 的名称、描述和当前查询，不发送正文或预期答案。`cli` 模式通过标准输入传递路由指令和 JSON，不使用 Shell 展开，也不需要 API Key。所有服务都必须返回单个 JSON 对象，例如 `{"selectedSkill":"code-review","confidence":0.93,"reason":"The user requested a patch review."}`。超时或响应无效时，评测会停止并报错，不计为漏触发。
+
+### 指标和等级
+
+准确率按选中的 Skill 是否完全符合预期计算。撞车矩阵列出每条失败用例的查询、期望和实际选择。期望 A 却选中 B 时，A 计一次漏触发，B 计一次误触发。精确率、召回率和 F1 基于所有 Skill 的合计计数。误触发率（FPR）是负样本中触发了任何 Skill 的比例。指标分母为零时记为零。
+
+有样本时，无规范错误占 30 分，Token 效率占 20 分，触发 F1 占 50 分。无样本时，规范和 Token 效率分别占 60 分、40 分。Token 效率取各 Skill 等级得分的平均值（A：100%，B：75%，C：50%，D：25%）。总分四舍五入后，95 分及以上为 A+，90 分起为 A，80 分起为 B，70 分起为 C，低于 70 分为 F。
 
 ## 命令行参考
 
@@ -94,12 +124,18 @@ skill-trigger init [dir] [options]
 
 | 参数 | 作用 |
 | --- | --- |
-| `--eval <path>` | 读取或创建自定义评测文件。 |
+| `--eval <path>` | 读取或创建评测文件，默认为 `evals/trigger-cases.json`。 |
 | `--mode local\|llm` | 选择路由方式，默认 `local`。 |
+| `--threshold <score>` | 设置非负的离线路由分数阈值，默认自动校准。 |
+| `--provider <name>` | 在 LLM 模式下选择 `openai`、`anthropic`、`gemini` 或 `cli`。 |
+| `--model <name>` | 覆盖 API 服务的默认模型。 |
+| `--cmd <command>` | 通过本机 CLI 路由，例如 `--cmd "claude -p"`。 |
+| `--concurrency <count>` | 限制并发请求数，默认 `3`。 |
+| `--timeout <ms>` | 设置单次 LLM 请求或 CLI 子进程的超时时间，默认 `30000` 毫秒。 |
 | `--format terminal\|markdown\|json` | 选择输出格式，默认 `terminal`。 |
 | `--badge` | 输出可粘贴到 Markdown 的检查状态或触发准确率徽章。 |
 | `--update-readme <path>` | 在已有 README 中插入或替换徽章。 |
-| `--strict` | 遇到警告、路由冲突或未发现 Skill 时也返回失败。 |
+| `--strict` | 出现规范警告、描述重叠或未发现 Skill 时也返回失败。 |
 | `-h`、`--help` | 显示帮助。 |
 | `-v`、`--version` | 显示版本号。 |
 

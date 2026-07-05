@@ -57,24 +57,36 @@ export function auditTokens({ frontmatter, body, filePath }) {
 }
 
 const validName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const englishBoundary = /\b(?:(?:do not|don['\u{2019}]t|never) use|not (?:for|when|intended for|suitable for|applicable to)|avoid using|does not apply to)\b/;
+const englishBoundary = /\b(?:(?:do not|don['\u{2019}]t|never) use(?: this skill)?|not (?:for|when|intended for|suitable for|applicable to)|avoid using|does not apply to|exclud(?:es?|ing))\b/u;
 // Chinese equivalents of "not applicable", "not for", "unsupported" and "do not use".
-const chineseBoundary = /\u{4e0d}(?:\u{9002}\u{7528}|\u{7528}\u{4e8e}|\u{652f}\u{6301})|(?:\u{4e0d}[\u{8981}\u{5e94}]|\u{8bf7}?\u{52ff})\u{4f7f}?\u{7528}/u;
-const boundary = new RegExp(`${englishBoundary.source}|${chineseBoundary.source}`, 'iu');
+const chineseBoundary = /\u{4e0d}(?:\u{9002}\u{7528}\u{4e8e}?|\u{7528}\u{4e8e}|\u{652f}\u{6301})|(?:\u{4e0d}[\u{8981}\u{5e94}]|\u{8bf7}?\u{52ff})\u{4f7f}?\u{7528}\u{4e8e}?/u;
+const boundary = new RegExp(`${englishBoundary.source}|${chineseBoundary.source}|\u{6392}\u{9664}`, 'iu');
 const trigger = /\b(?:when(?:ever)?|if|for|trigger(?:s|ed|ing)?|use(?: this skill)? to)\b[\s:]+\S/i;
 const action = /\b(?:use|(?:analy[sz]e|build|check|convert|create|debug|detect|extract|fix|format|generate|parse|run|summarize|test|update|validate|write)s?|[a-z]{3,}ing)\b/i;
 const directTask = /\b(?:audit(?:s|ing)?|review(?:s|ing)?|migrat(?:e|es|ing))\s+[\p{L}\p{N}]/iu;
 // Chinese trigger phrases and task verbs do not require word boundaries.
 const chineseIntent = /\u{5f53}.+\u{65f6}|\u{7528}\u{4e8e}|\u{89e6}\u{53d1}|\u{5ba1}[\u{67e5}\u{8ba1}]|\u{8fc1}\u{79fb}/u;
 
-// Excluded tasks must not become keywords in the offline router.
-export function positiveTriggerText(description) {
-  return description.replace(/\s+/gu, ' ').split(/\.(?=\s|$)|[!?;\u{3002}\u{ff01}\u{ff1f}\u{ff1b}]/u)
-    .map(sentence => sentence.split(boundary, 1)[0]).join(' ').trim();
+// Preserve exclusions for scoring, but never index them as positive keywords.
+export function splitTriggerText(description) {
+  const positive = [];
+  const exclusions = [];
+  const sentences = description.split(/\.(?=\s|$)|[!?;\n\u{3002}\u{ff01}\u{ff1f}\u{ff1b}]/u);
+  for (const sentence of sentences) {
+    const match = boundary.exec(sentence);
+    if (!match) {
+      positive.push(sentence);
+      continue;
+    }
+    positive.push(sentence.slice(0, match.index));
+    const excluded = sentence.slice(match.index + match[0].length);
+    exclusions.push(...excluded.split(/\b(?:or|and)\b|[,/\u{ff0c}\u{3001}]/iu));
+  }
+  return { positive: positive.join(' ').trim(), exclusions };
 }
 
 function hasTriggerIntent(description) {
-  const positive = positiveTriggerText(description);
+  const { positive } = splitTriggerText(description);
   return directTask.test(positive) || chineseIntent.test(positive) || (trigger.test(positive) && action.test(positive));
 }
 

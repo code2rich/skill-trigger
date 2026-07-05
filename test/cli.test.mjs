@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { evaluate } from '../src/evals.mjs';
+import { evaluate } from '../src/evaluator.mjs';
 
 const bin = fileURLToPath(new URL('../bin/skill-trigger.mjs', import.meta.url));
 
@@ -76,7 +76,10 @@ test('init creates runnable cases without overwriting them and README updates ar
   const file = join(dir, 'evals', 'trigger-cases.json');
   const template = readFileSync(file, 'utf8');
   assert.doesNotMatch(template, /\p{Script=Han}/u);
-  assert.deepEqual(JSON.parse(template).cases.map(c => [c.skill, c.shouldTrigger]), [['pdf-reader', true], ['pdf-reader', false]]);
+  assert.deepEqual(JSON.parse(template).cases, [
+    { id: 'case-1', prompt: 'Use pdf-reader.', expectedSkill: 'pdf-reader', type: 'positive' },
+    { id: 'case-2', prompt: 'What is 17 + 25?', expectedSkill: null, type: 'negative' },
+  ]);
   assert.notEqual(run(root, 'init', 'workspace').status, 0);
   assert.equal(readFileSync(file, 'utf8'), template);
 
@@ -93,23 +96,24 @@ test('init creates runnable cases without overwriting them and README updates ar
   assert.equal(readFileSync(readme, 'utf8'), `# PDF\r\n\r\n${badge}\r\n`);
 });
 
-test('custom cases expose routing collisions and strict mode fails on warnings', t => {
+test('custom cases expose static overlap and distinguish it from failed selections', t => {
   const root = project(t);
-  addSkill(root, 'report', 'Create weekly reports when users ask for a summary of progress. Not for invoices.');
-  addSkill(root, 'digest', 'Summarize weekly reports when users ask for an email digest. Not for invoices.');
-  const cases = [{ skill: 'report', query: 'weekly reports', shouldTrigger: true }];
+  addSkill(root, 'report', 'Create weekly reports when users ask for a progress summary. Not for invoices.');
+  addSkill(root, 'digest', 'Create weekly reports when users ask for a progress digest. Not for invoices.');
+  const cases = [{ id: 'weekly', prompt: 'weekly reports', expectedSkill: 'report', type: 'positive' }];
   const file = join(root, 'custom.json');
   writeFileSync(file, JSON.stringify({ cases }));
   const args = ['check', '--eval', 'custom.json', '--mode', 'local'];
   const report = run(root, ...args, '--format', 'markdown');
   assert.equal(report.status, 0, report.stderr);
   assert.match(report.stdout, /## skill-trigger/);
-  assert.match(report.stdout, /Routing collision: .*digest, report/);
+  assert.match(report.stdout, /Description overlap warning: digest and report/);
+  assert.doesNotMatch(report.stdout, /Collision matrix/);
   assert.match(report.stdout, /Trigger accuracy \(local\): 1\/1/);
   assert.doesNotMatch(report.stdout, /\p{Script=Han}/u);
   assert.equal(run(root, ...args, '--strict').status, 1);
 
-  cases.push({ skill: 'digest', query: 'weekly reports', shouldTrigger: false });
+  cases.push({ id: 'negative', prompt: 'weekly reports', expectedSkill: null, type: 'negative' });
   writeFileSync(file, JSON.stringify({ cases }));
   const failed = run(root, ...args, '--format', 'json');
   assert.equal(failed.status, 1);
@@ -118,7 +122,62 @@ test('custom cases expose routing collisions and strict mode fails on warnings',
   assert.deepEqual(evaluation.positive, { total: 1, passed: 1, accuracy: 1 });
   assert.deepEqual(evaluation.negative, { total: 1, passed: 0, accuracy: 0 });
   assert.equal(evaluation.collisions.length, 1);
+  const matrix = run(root, ...args, '--format', 'markdown');
+  assert.match(matrix.stdout, /### Collision matrix/);
+  assert.match(matrix.stdout, /\| negative \| NONE \| report \| weekly reports \|/);
+  assert.match(matrix.stdout, /\| Skill \| TP \| FP \| FN \| Precision \| Recall \|/);
+  assert.match(matrix.stdout, /FPR: 100\.0%/);
   assert.equal(run(root, '--eval', 'missing.json').status, 2);
+});
+
+test('reports overlap, fallback score and init hint without an evaluation file', t => {
+  const root = project(t);
+  const description = 'Audit database schema migrations for compatibility and data loss. Not for API changes.';
+  addSkill(root, 'audit', description);
+  addSkill(root, 'check', description);
+  const result = run(root, '--format', 'json');
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.deepEqual(report.overlaps, [{ skills: ['audit', 'check'], similarity: 1 }]);
+  assert.equal(report.score, 100);
+  assert.equal(report.grade, 'A+');
+  assert.match(report.hint, /skill-trigger init/);
+  assert.equal(run(root, '--strict').status, 1);
+});
+
+test('honors --threshold and exits cleanly with an export hint when the selected key is missing', t => {
+  const root = project(t);
+  addSkill(root, 'review', 'Review code changes when the user requests feedback on a pull request.');
+  assert.equal(run(root, 'init').status, 0);
+  const blocked = run(root, '--threshold', '9999', '--format', 'json');
+  assert.equal(blocked.status, 1);
+  const { evaluation } = JSON.parse(blocked.stdout);
+  assert.equal(evaluation.threshold, 9999);
+  assert.equal(evaluation.collisions[0].actualSkill, 'NONE');
+  assert.equal(run(root, '--threshold', 'NaN').status, 2);
+  const missing = spawnSync(process.execPath, [bin, '--mode', 'llm', '--provider', 'gemini'], {
+    cwd: root, encoding: 'utf8', env: { GEMINI_API_KEY: '' },
+  });
+  assert.equal(missing.status, 2);
+  assert.equal(missing.stderr.trim().split('\n').length, 1);
+  assert.match(missing.stderr, /export GEMINI_API_KEY=/);
+});
+
+test('validates LLM configuration even when there are no cases to send', t => {
+  const root = project(t);
+  const runLlm = (env, ...args) => spawnSync(process.execPath, [bin, '--mode', 'llm', ...args], {
+    cwd: root, encoding: 'utf8', env,
+  });
+  const missing = runLlm({});
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr.trim(), /^skill-trigger: .*export OPENAI_API_KEY=.*$/);
+  const env = { OPENAI_API_KEY: 'test' };
+  const empty = runLlm(env, '--cmd', '');
+  assert.equal(empty.status, 2);
+  assert.match(empty.stderr, /requires --cmd/);
+  const configured = runLlm(env);
+  assert.equal(configured.status, 0);
+  assert.match(configured.stdout, /skill-trigger init/);
 });
 
 test('routes mixed Chinese and English queries by description, not by skill name', t => {
@@ -141,9 +200,9 @@ test('routes mixed Chinese and English queries by description, not by skill name
   assert.equal(skills[0].name, name);
   assert.equal(skills[0].dirName, name);
   assert.equal(skills[0].frontmatter.description, description);
-  assert.deepEqual(evaluation.cases[0].matches, [name]);
-  assert.deepEqual(evaluation.cases[1].matches, []);
-  assert.equal(evaluation.cases[0].query, query);
+  assert.equal(evaluation.cases[0].selectedSkill, name);
+  assert.equal(evaluation.cases[1].selectedSkill, 'NONE');
+  assert.equal(evaluation.cases[0].prompt, query);
   assert.match(badge, /skill--trigger-100%25-brightgreen/);
   const terminal = run(root, ...args);
   assert.ok(terminal.stdout.includes(name));
@@ -159,7 +218,7 @@ test('local routing ignores excluded tasks in English and Chinese descriptions',
     { skill: skill.name, query: 'Draft release announcements.', shouldTrigger: false },
     { skill: skill.name, query: release, shouldTrigger: false },
     { skill: skill.name, query: 'Review code changes.', shouldTrigger: true },
-  ], 'local');
+  ], { mode: 'local' });
   assert.equal(result.passed, 3);
 });
 
@@ -183,21 +242,22 @@ test('shows the three token budgets and highlights grade D only in formatted rep
   assert.equal(JSON.parse(json.stdout).skills[0].grade, 'D');
 });
 
-test('LLM mode sends only candidate names, descriptions and the query once per distinct query', async t => {
-  const original = process.env;
-  process.env = { ...original, ANTHROPIC_API_KEY: 'test', ANTHROPIC_MODEL: 'test-model' };
-  t.after(() => { process.env = original; });
+test('LLM mode sends only the catalog and prompt once per distinct prompt', async t => {
   const catalog = [{ name: 'a', description: 'Draw' }, { name: 'b', description: 'Write' }];
   const skills = catalog.map(frontmatter => ({ name: frontmatter.name, frontmatter, body: 'private', errors: [] }));
-  const request = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+  const request = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://api.anthropic.com/v1/messages');
     const payload = JSON.parse(options.body);
-    assert.deepEqual(JSON.parse(payload.messages[0].content), { catalog, query: 'Draw' });
-    return Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text: '["a"]' }] });
+    assert.match(payload.model, /^claude-haiku-/);
+    assert.deepEqual(JSON.parse(payload.messages[0].content), { catalog, prompt: 'Draw' });
+    assert.doesNotMatch(options.body, /private|shouldTrigger|expectedSkill/);
+    const text = JSON.stringify({ selectedSkill: 'a', confidence: 0.9, reason: 'Matches the drawing skill.' });
+    return Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text }] });
   });
   const result = await evaluate(skills, [
-    { skill: 'a', query: 'Draw', shouldTrigger: true },
-    { skill: 'b', query: 'Draw', shouldTrigger: false },
-  ], 'llm');
+    { id: 'a1', prompt: 'Draw', expectedSkill: 'a', type: 'positive' },
+    { id: 'a2', prompt: 'Draw', expectedSkill: 'a', type: 'positive' },
+  ], { mode: 'llm', env: { ANTHROPIC_API_KEY: 'test' } });
   assert.equal(result.passed, 2);
   assert.equal(request.mock.callCount(), 1);
 });
