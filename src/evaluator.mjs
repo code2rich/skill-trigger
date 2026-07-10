@@ -75,7 +75,10 @@ function summarize(results, names) {
     fpr: ratio(negatives - tn, negatives),
     positive: { total: positives, passed: tp, accuracy: positives ? tp / positives : null },
     negative: { total: negatives, passed: tn, accuracy: negatives ? tn / negatives : null },
-    perSkill: [...counts.values()].map(row => ({ ...row, ...rates(row) })),
+    // For one skill, every case expecting another skill or NONE is a negative.
+    perSkill: [...counts.values()].map(row => ({
+      ...row, ...rates(row), fpr: ratio(row.fp, total - row.tp - row.fn),
+    })),
     collisions,
   };
 }

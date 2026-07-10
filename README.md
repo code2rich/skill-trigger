@@ -14,7 +14,7 @@ node bin/skill-trigger.mjs init ./my-project
 node bin/skill-trigger.mjs check ./my-project --badge
 ```
 
-`check` runs without an evaluation file. `init` writes one positive and one negative case per distinct skill name to `evals/trigger-cases.json` under the target directory. It never overwrites an existing file. Replace the starter queries with requests your users would actually make.
+`check` works without a case file. `init` creates `evals/trigger-cases.json` with four prompts per skill: a direct invocation, a task based on description keywords and two distractors. It uses explicit exclusions when available. Replace bracketed text with real inputs and check that no skill should handle each negative prompt. To replace an existing suite, run `init` with `--force`.
 
 ## What gets checked
 
@@ -109,9 +109,44 @@ The router sends only candidate names, descriptions and the current prompt, neve
 
 ### Metrics and grades
 
-Accuracy measures exact selections. The collision matrix lists each failed case with its prompt, expected skill and actual winner. Selecting B instead of A counts as one miss for A and one false positive for B. Precision, recall and F1 use the pooled skill counts. False positive rate (FPR) is the fraction of negative cases that triggered any skill. Metrics with a zero denominator are reported as zero.
+Accuracy measures exact selections. The collision matrix lists each failed case with its prompt, expected skill and actual winner. Selecting B instead of A counts as one miss for A and one false positive for B. Precision, recall and F1 use the pooled skill counts.
+
+Project FPR is the fraction of `NONE` cases that triggered any skill. A skill's FPR is the fraction of cases that selected it when the expected answer was something else (another skill or `NONE`). Rates with a zero denominator are zero. A dash in the table means there were no cases to evaluate.
 
 With cases, the project score gives 30 points for zero lint errors, 20 for token efficiency and 50 for F1. Without cases the weights are 60 and 40 for lint and tokens. Token efficiency averages the per-skill grades (A: 100%, B: 75%, C: 50%, D: 25%). The rounded score determines the project grade: A+ at 95, A at 90, B at 80, C at 70 and F below 70.
+
+## Reports and README badges
+
+The terminal report shows the project score, router and elapsed time, then lint status, token budgets, token grade, recall and FPR for each skill. Failed cases include the expected and actual choices with a suggested fix. Set `NO_COLOR=1` for plain text.
+
+```sh
+node bin/skill-trigger.mjs ./my-project --badge
+node bin/skill-trigger.mjs ./my-project --format markdown
+node bin/skill-trigger.mjs ./my-project --update-readme README.md
+```
+
+`--badge` prints a standalone Markdown link on the last line of the terminal report. The badge shows rounded trigger accuracy and the project grade. Without cases it shows points instead of a percentage. Markdown reports include the scorecard and, when needed, expandable diagnostics.
+
+To update an existing README, place these markers on separate lines outside code blocks:
+
+```html
+<!-- skill-trigger:start -->
+<!-- skill-trigger:end -->
+```
+
+`--update-readme` replaces only the text between the markers with the badge and scorecard. The shared block excludes prompts, paths, diagnostics and timing. If the markers are missing or ambiguous, the file stays untouched and the command prints a block to paste.
+
+## CI checks
+
+```sh
+node bin/skill-trigger.mjs ./my-project --strict --min-accuracy 90 --format json
+```
+
+JSON output is a single object, even when a check fails. `ok` reflects the exit policy; `evaluation.accuracy` is a ratio from 0 to 1. `--badge` adds `badge`, and `--update-readme` adds `readme.status` and, when needed, `readme.snippet`.
+
+- `0`: no lint errors. By default, warnings and misroutes are diagnostic only.
+- `1`: a lint error, or in strict mode any warning, an empty scan or accuracy below the minimum (default 85%). The cutoff is inclusive and skipped when there are no cases.
+- `2`: invalid arguments, configuration or runtime errors. Errors go to stderr.
 
 ## CLI reference
 
@@ -125,6 +160,7 @@ skill-trigger init [dir] [options]
 | Option | Behavior |
 | --- | --- |
 | `--eval <path>` | Read or create a case file. Defaults to `evals/trigger-cases.json`. |
+| `--force` | Let `init` overwrite an existing case file. |
 | `--mode local\|llm` | Select a router. Defaults to `local`. |
 | `--threshold <score>` | Set a non-negative minimum local score. Defaults to automatic calibration. |
 | `--provider <name>` | Select `openai`, `anthropic`, `gemini` or `cli` in LLM mode. |
@@ -133,17 +169,11 @@ skill-trigger init [dir] [options]
 | `--concurrency <count>` | Limit concurrent requests. Defaults to `3`. |
 | `--timeout <ms>` | Limit each LLM request or CLI process to `30000` ms by default. |
 | `--format terminal\|markdown\|json` | Select the output format. Defaults to `terminal`. |
-| `--badge` | Include a Markdown badge with the check status or trigger accuracy. |
-| `--update-readme <path>` | Insert or replace the badge in an existing README. |
-| `--strict` | Also fail on lint warnings, description overlaps or an empty scan. |
+| `--badge` | Print a standalone badge or include it in JSON. |
+| `--update-readme <file>` | Refresh the badge and scorecard between README markers. |
+| `--strict` | Also fail on warnings, description overlaps, no skills or low accuracy. |
+| `--min-accuracy <0-100>` | Set the strict accuracy floor in percent. Defaults to `85`. |
 | `-h`, `--help` | Show help. |
 | `-v`, `--version` | Print the version. |
-
-```sh
-node bin/skill-trigger.mjs ./my-project --strict --format json
-node bin/skill-trigger.mjs ./my-project --update-readme README.md
-```
-
-Exit codes: `0` for success, `1` for failed checks or evaluations, `2` for usage, configuration or runtime errors.
 
 Run `npm test` to execute the test suite. [MIT License](./LICENSE).

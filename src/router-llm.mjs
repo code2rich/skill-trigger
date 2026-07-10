@@ -127,23 +127,27 @@ async function send(request, input, signal, fetchFn) {
   return text;
 }
 
+export function llmSettings({ env = process.env, cmd, provider, model } = {}) {
+  provider ??= cmd !== undefined ? 'cli' : Object.keys(providers).find(p => env[providers[p].key]?.trim());
+  if (!provider) throw new Error('No LLM key found. Run export OPENAI_API_KEY="..." or set ANTHROPIC_API_KEY or GEMINI_API_KEY.');
+  if (provider === 'cli') return { provider };
+  if (!Object.hasOwn(providers, provider)) throw new Error('Unknown provider. Choose openai, anthropic, gemini or cli.');
+  return { provider, model: model || env[`${provider.toUpperCase()}_MODEL`] || providers[provider].model };
+}
+
 export function createLLMRouter(skills, options = {}) {
   const { env = process.env, cmd, timeout = 30_000, fetch: fetchFn = globalThis.fetch } = options;
-  const provider = options.provider ?? (cmd !== undefined ? 'cli' : Object.keys(providers).find(p => env[providers[p].key]?.trim()));
-  if (!provider) throw new Error('No LLM key found. Run export OPENAI_API_KEY="..." or set ANTHROPIC_API_KEY or GEMINI_API_KEY.');
+  const { provider, model } = llmSettings(options);
   if (!Number.isInteger(timeout) || timeout < 1 || timeout > 2_147_483_647) throw new Error('--timeout must be a positive integer in milliseconds (max 2147483647).');
 
   let run;
-  let model;
   if (provider === 'cli') {
     const args = commandArgs(cmd);
     run = (input, signal) => runCommand(args, input, signal);
   } else {
-    if (!Object.hasOwn(providers, provider)) throw new Error('Unknown provider. Choose openai, anthropic, gemini or cli.');
     const config = providers[provider];
     const key = env[config.key]?.trim();
     if (!key) throw new Error(`Missing ${config.key}. Run export ${config.key}="...".`);
-    model = options.model || env[`${provider.toUpperCase()}_MODEL`] || config.model;
     const request = requestFor(provider, model, key, env.OPENAI_BASE_URL);
     run = (input, signal) => send(request, input, signal, fetchFn);
   }

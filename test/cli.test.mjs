@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,11 +21,21 @@ function addSkill(root, name, description) {
   writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\n# Instructions\n`);
 }
 
-function run(cwd, ...args) {
-  const result = spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8' });
-  assert.ifError(result.error);
-  return result;
+function runWithEnv(cwd, env, ...args) {
+  try {
+    const stdout = execFileSync(process.execPath, [bin, ...args], { cwd, env, encoding: 'utf8', stdio: 'pipe' });
+    return { status: 0, stdout };
+  } catch (error) {
+    if (!Number.isInteger(error.status)) throw error;
+    return error;
+  }
 }
+
+const run = (cwd, ...args) => runWithEnv(cwd, { ...process.env, NO_COLOR: '1' }, ...args);
+const startMarker = '<!-- skill-trigger:start -->';
+const endMarker = '<!-- skill-trigger:end -->';
+const badge = '[![skill-trigger](https://img.shields.io/badge/skill--trigger-100%25%20%7C%20A%2B-2ea44f)](https://github.com/fonecc/skill-trigger)';
+const review = 'Review code changes when a pull request needs feedback on tests or error handling. Not for release notes.';
 
 test('prints English help, version and option errors', t => {
   const root = project(t);
@@ -33,6 +43,8 @@ test('prints English help, version and option errors', t => {
   assert.equal(help.status, 0);
   assert.match(help.stdout, /Usage:/);
   assert.match(help.stdout, /--mode local\|llm/);
+  assert.match(help.stdout, /--min-accuracy <0-100>.*default: 85/);
+  assert.match(help.stdout, /--force/);
   assert.doesNotMatch(help.stdout, /\p{Script=Han}/u);
   assert.equal(run(root, '--version').stdout.trim(), JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
   for (const option of ['--mode', '--format']) {
@@ -49,11 +61,16 @@ test('check reports line numbers, audits remaining skills and skips missing defa
   const terminal = run(root);
   assert.equal(terminal.status, 1);
   assert.match(terminal.stdout, /Error: .*SKILL\.md:3 .*UNQUOTED_COLON.*Quote the entire value/);
-  assert.match(terminal.stdout, /Skills: 2 .*Estimated tokens:/);
+  assert.match(terminal.stdout, /Skills: 2 .*Score: \d+\/100 .*Mode: local .*\d+ ms/);
+  assert.match(terminal.stdout, /broken\s+\| error/);
+  assert.match(terminal.stdout, /review\s+\| pass/);
   assert.doesNotMatch(terminal.stdout, /\p{Script=Han}/u);
   const result = run(root, 'check', '--format', 'json');
   assert.equal(result.status, 1);
   const report = JSON.parse(result.stdout);
+  assert.equal(report.ok, false);
+  assert.equal(report.mode, 'local');
+  assert.ok(Number.isInteger(report.durationMs) && report.durationMs >= 0);
   assert.equal(report.skills.length, 2);
   assert.equal(report.skills[0].errors[0].ruleId, 'frontmatter-valid');
   assert.equal(report.skills[0].errors[0].severity, 'error');
@@ -66,34 +83,129 @@ test('check reports line numbers, audits remaining skills and skips missing defa
   assert.equal(report.evaluation, null);
 });
 
-test('init creates runnable cases without overwriting them and README updates are idempotent', t => {
+test('init creates two positive and two negative templates per skill and protects edits without --force', t => {
   const root = project(t);
   const dir = join(root, 'workspace');
-  addSkill(dir, 'pdf-reader', 'Extract text from PDF files when the user asks to read a scanned document.');
+  addSkill(dir, 'code-review', review);
+  addSkill(dir, 'pdf-reader', 'Extract text from PDF files when a user asks to read a scanned document. Not for spreadsheets.');
   const created = run(root, 'init', 'workspace');
   assert.equal(created.status, 0, created.stderr);
-  assert.match(created.stdout, /Created .*trigger-cases\.json with 2 cases\./);
+  assert.match(created.stdout, /Created .*trigger-cases\.json with 8 cases\./);
   const file = join(dir, 'evals', 'trigger-cases.json');
   const template = readFileSync(file, 'utf8');
-  assert.doesNotMatch(template, /\p{Script=Han}/u);
-  assert.deepEqual(JSON.parse(template).cases, [
-    { id: 'case-1', prompt: 'Use pdf-reader.', expectedSkill: 'pdf-reader', type: 'positive' },
-    { id: 'case-2', prompt: 'What is 17 + 25?', expectedSkill: null, type: 'negative' },
-  ]);
-  assert.notEqual(run(root, 'init', 'workspace').status, 0);
-  assert.equal(readFileSync(file, 'utf8'), template);
+  const { cases } = JSON.parse(template);
+  assert.equal(new Set(cases.map(c => c.id)).size, 8);
+  assert.deepEqual(cases.map(c => c.expectedSkill), ['code-review', 'code-review', null, null, 'pdf-reader', 'pdf-reader', null, null]);
+  for (const c of cases) assert.equal(c.type, c.expectedSkill ? 'positive' : 'negative');
+  assert.match(cases[0].prompt, /code-review/);
+  assert.match(cases[1].prompt, /pull.*request/);
+  assert.match(cases[3].prompt, /release notes/);
+  assert.match(cases[5].prompt, /extract.*text/i);
+  assert.doesNotMatch(cases[5].prompt, /spreadsheets/);
+  assert.match(cases[7].prompt, /spreadsheets/);
+  const report = JSON.parse(run(root, 'check', 'workspace', '--format', 'json').stdout);
+  assert.equal(report.evaluation.passed, 8);
 
+  writeFileSync(file, 'edited');
+  const refused = run(root, 'init', 'workspace');
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /already exists.*--force/);
+  assert.equal(readFileSync(file, 'utf8'), 'edited');
+  const forced = run(root, 'init', 'workspace', '--force', '--format', 'json');
+  assert.equal(JSON.parse(forced.stdout).caseCount, 8);
+  assert.equal(readFileSync(file, 'utf8'), template);
+  assert.equal(run(root, 'check', '--force').status, 2);
+});
+
+test('init preserves mixed-language keywords and respects a custom case path', t => {
+  const root = project(t);
+  const task = '\u{68c0}\u{67e5}';
+  const excluded = '\u{53d1}\u{5e03}\u{516c}\u{544a}';
+  addSkill(root, 'request-inspector', `${task} API requests. \u{4e0d}\u{9002}\u{7528}\u{4e8e}${excluded}\u{3002}`);
+  const file = join('suite', 'custom.json');
+  const result = run(root, 'init', '--eval', file, '--format', 'json');
+  assert.equal(JSON.parse(result.stdout).caseCount, 4);
+  const { cases } = JSON.parse(readFileSync(join(root, file), 'utf8'));
+  assert.ok(cases[1].prompt.includes(task));
+  assert.ok(!cases[1].prompt.includes(excluded));
+  assert.ok(cases[3].prompt.includes(excluded));
+});
+
+test('terminal and Markdown reports show the scorecard and the same copyable badge', t => {
+  const root = project(t);
+  addSkill(root, 'code-review', review);
+  assert.equal(run(root, 'init').status, 0);
+  const report = run(root);
+  assert.equal(report.status, 0, report.stderr);
+  assert.match(report.stdout, /Skills: 1 .*Score: 100\/100 \(A\+\).*Mode: local .*\d+ ms/);
+  assert.match(report.stdout, /Skill\s+\| Lint \| Always-On Tok \| Body Tok \| Grade \| Recall \|\s+FPR/);
+  assert.match(report.stdout, /code-review \| pass .*\| A\s+\| 100\.0% \| 0\.0%/);
+  assert.doesNotMatch(report.stdout, /\x1b|Diagnostics|Collision matrix/);
+  assert.equal(report.stdout.trimEnd().split('\n').at(-1), `README badge: ${badge}`);
+  assert.equal(run(root, '--badge').stdout.trimEnd().split('\n').at(-1), badge);
+  const json = runWithEnv(root, { FORCE_COLOR: '1' }, '--format', 'json', '--badge');
+  assert.equal(JSON.parse(json.stdout).badge, badge);
+  const md = runWithEnv(root, { FORCE_COLOR: '1' }, 'check', '--format', 'markdown');
+  assert.equal(md.status, 0, md.stderr);
+  assert.ok(md.stdout.includes(badge));
+  assert.doesNotMatch(md.stdout, /\x1b|Diagnostics/);
+  assert.match(md.stdout, /\| Skill \| Lint \| Always-On Tok \| Body Tok \| Grade \| Recall \| FPR \|/);
+  assert.ok(md.stdout.trimEnd().endsWith('<sub>Benchmarked with [skill-trigger](https://github.com/fonecc/skill-trigger) \u{00b7} Mode: local \u{00b7} 4 cases</sub>'));
+});
+
+test('wraps long names without losing text or displacing metrics in an 80-column terminal', t => {
+  const root = project(t);
+  const name = 'notes-for-a-postgresql-upgrade-in-an-application-monorepo';
+  addSkill(root, name, 'Generate an outline for migrating an application to a new version of PostgreSQL.');
+  const result = runWithEnv(root, { COLUMNS: '80', NO_COLOR: '1' });
+  assert.equal(result.status, 0, result.stderr);
+  const table = result.stdout.split('\n\n')[1].split('\n');
+  assert.ok(table.every(line => line.length <= 80));
+  assert.match(table[2], /pass\s+\d+\s+\d+\s+A\s+-\s+-/);
+  assert.equal(table.slice(2).map(line => line.split(/\s+/)[0]).join(''), name);
+});
+
+test('updates only the marked README block and preserves CRLF, BOM and surrounding text', t => {
+  const root = project(t);
+  const dir = join(root, 'workspace');
+  addSkill(dir, 'code-review', review);
+  assert.equal(run(root, 'init', 'workspace').status, 0);
   const readme = join(dir, 'README.md');
-  writeFileSync(readme, '# PDF\r\n');
-  const args = ['workspace', '--format', 'json', '--badge', '--update-readme', 'README.md'];
+  const original = `\u{feff}# Project\r\n\r\n${startMarker}\r\nold result\r\n${endMarker}\r\n\r\nKeep me.`;
+  writeFileSync(readme, original);
+  const args = ['workspace', '--update-readme', 'README.md', '--format', 'json'];
   const checked = run(root, ...args);
   assert.equal(checked.status, 0, checked.stderr);
-  const { evaluation, badge } = JSON.parse(checked.stdout);
-  assert.equal(evaluation.passed, 2);
-  assert.equal(evaluation.accuracy, 1);
-  assert.match(badge, /!\[skill-trigger\].*100%25/);
-  assert.equal(run(root, ...args).status, 0);
-  assert.equal(readFileSync(readme, 'utf8'), `# PDF\r\n\r\n${badge}\r\n`);
+  const report = JSON.parse(checked.stdout);
+  assert.equal(report.readme.status, 'updated');
+  assert.equal(report.badge, badge);
+  const card = run(root, 'workspace', '--format', 'markdown').stdout.trimEnd().replaceAll('\n', '\r\n');
+  const expected = original.replace('old result', card);
+  assert.equal(readFileSync(readme, 'utf8'), expected);
+  assert.equal(JSON.parse(run(root, ...args).stdout).readme.status, 'unchanged');
+  assert.equal(readFileSync(readme, 'utf8'), expected);
+});
+
+test('never edits an unmarked or ambiguous README and returns an actionable snippet in JSON', t => {
+  const root = project(t);
+  addSkill(root, 'code-review', review);
+  const file = join(root, 'README.md');
+  const args = ['--update-readme', 'README.md'];
+  for (const text of ['# Project', startMarker, `${endMarker}\nTitle\n${startMarker}`,
+    `${startMarker}${endMarker}${startMarker}${endMarker}`, `~~~html\n${startMarker}\n${endMarker}\n~~~`,
+    '\u{feff}```html\r\n' + `${startMarker}\r\n${endMarker}\r\n` + '```\r\n']) {
+    writeFileSync(file, text);
+    const checked = run(root, ...args, '--format', 'json');
+    assert.equal(checked.status, 0, checked.stderr);
+    const { readme } = JSON.parse(checked.stdout);
+    assert.equal(readme.status, 'missing-anchors');
+    assert.match(readme.message, /README unchanged.*Paste/);
+    assert.ok(readme.snippet.startsWith(startMarker) && readme.snippet.endsWith(endMarker));
+    assert.equal(readFileSync(file, 'utf8'), text);
+  }
+  const result = run(root, ...args);
+  assert.match(result.stdout, /README unchanged/);
+  assert.ok(result.stdout.includes(startMarker) && result.stdout.includes(endMarker));
 });
 
 test('custom cases expose static overlap and distinguish it from failed selections', t => {
@@ -109,14 +221,14 @@ test('custom cases expose static overlap and distinguish it from failed selectio
   assert.match(report.stdout, /## skill-trigger/);
   assert.match(report.stdout, /Description overlap warning: digest and report/);
   assert.doesNotMatch(report.stdout, /Collision matrix/);
-  assert.match(report.stdout, /Trigger accuracy \(local\): 1\/1/);
+  assert.match(report.stdout, /Accuracy: 1\/1 \(100\.0%\)/);
   assert.doesNotMatch(report.stdout, /\p{Script=Han}/u);
   assert.equal(run(root, ...args, '--strict').status, 1);
 
   cases.push({ id: 'negative', prompt: 'weekly reports', expectedSkill: null, type: 'negative' });
   writeFileSync(file, JSON.stringify({ cases }));
   const failed = run(root, ...args, '--format', 'json');
-  assert.equal(failed.status, 1);
+  assert.equal(failed.status, 0, failed.stderr);
   const { evaluation } = JSON.parse(failed.stdout);
   assert.equal(evaluation.accuracy, 0.5);
   assert.deepEqual(evaluation.positive, { total: 1, passed: 1, accuracy: 1 });
@@ -145,19 +257,108 @@ test('reports overlap, fallback score and init hint without an evaluation file',
   assert.equal(run(root, '--strict').status, 1);
 });
 
+test('strict mode fails on lint warnings even without cases, not on a clean untested skill', t => {
+  const root = project(t);
+  addSkill(root, 'review', 'Review changes when a pull request needs feedback.');
+  assert.equal(run(root).status, 0);
+  const warned = run(root, '--strict', '--min-accuracy', '0', '--format', 'json');
+  assert.equal(warned.status, 1);
+  assert.equal(JSON.parse(warned.stdout).skills[0].warnings[0].ruleId, 'description-length');
+  addSkill(root, 'review', review);
+  assert.equal(run(root, '--strict', '--min-accuracy', '100').status, 0);
+});
+
+test('applies the accuracy floor only in strict mode and accepts an exact boundary', t => {
+  const root = project(t);
+  addSkill(root, 'code-review', review);
+  const file = join(root, 'cases.json');
+  const args = ['check', '--eval', 'cases.json', '--format', 'json'];
+  const cases = Array.from({ length: 20 }, (_, i) => ({
+    prompt: i < 17 ? 'Use code-review.' : 'Book a hotel.', expectedSkill: 'code-review',
+  }));
+  writeFileSync(file, JSON.stringify(cases));
+  const boundary = run(root, ...args, '--strict');
+  assert.equal(boundary.status, 0, boundary.stderr);
+  assert.equal(JSON.parse(boundary.stdout).evaluation.accuracy, 0.85);
+  assert.equal(run(root, ...args, '--strict', '--min-accuracy', '85.1').status, 1);
+  cases[0].prompt = 'Book a hotel.';
+  writeFileSync(file, JSON.stringify(cases));
+  const loose = run(root, ...args, '--min-accuracy', '100');
+  assert.equal(loose.status, 0);
+  assert.equal(JSON.parse(loose.stdout).ok, true);
+  const strict = run(root, ...args, '--strict');
+  assert.equal(strict.status, 1);
+  const report = JSON.parse(strict.stdout);
+  assert.equal(report.ok, false);
+  assert.equal(report.evaluation.accuracy, 0.8);
+  assert.equal(report.minAccuracy, 85);
+  assert.equal(run(root, ...args, '--strict', '--min-accuracy', '80').status, 0);
+  assert.match(run(root, '--eval', 'cases.json', '--strict').stdout, /below the required 85%/);
+  for (const value of ['-1', '101', 'NaN', 'Infinity', '']) {
+    const invalid = run(root, `--min-accuracy=${value}`);
+    assert.equal(invalid.status, 2);
+    assert.match(invalid.stderr, /--min-accuracy/);
+  }
+});
+
+test('badge encodes trigger accuracy separately from the project grade', t => {
+  const root = project(t);
+  addSkill(root, 'code-review', review);
+  const cases = Array.from({ length: 20 }, (_, i) => ({
+    prompt: i < 3 ? 'Use code-review.' : 'Make lunch.', expectedSkill: i < 4 ? 'code-review' : null,
+  }));
+  writeFileSync(join(root, 'cases.json'), JSON.stringify(cases));
+  const result = run(root, '--eval', 'cases.json', '--badge', '--format', 'json');
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.score, 93);
+  assert.equal(report.badge, '[![skill-trigger](https://img.shields.io/badge/skill--trigger-95%25%20%7C%20A-2ea44f)](https://github.com/fonecc/skill-trigger)');
+});
+
+test('diagnoses all three routing failures without publishing prompts in a README', t => {
+  const root = project(t);
+  addSkill(root, 'code-review', review);
+  addSkill(root, 'pdf-reader', 'Extract text from PDF files when users read scanned documents. Not for patch reviews.');
+  const prompt = 'Private | request\n</details>';
+  writeFileSync(join(root, 'cases.json'), JSON.stringify([
+    { id: 'miss', prompt, expectedSkill: 'code-review' },
+    { id: 'extra', prompt: 'Use pdf-reader.', expectedSkill: null },
+    { id: 'wrong', prompt: 'Use code-review.', expectedSkill: 'pdf-reader' },
+  ]));
+  const args = ['--eval', 'cases.json'];
+  const terminal = run(root, ...args);
+  assert.equal(terminal.status, 0);
+  assert.match(terminal.stdout, /Collision matrix \(3\)/);
+  assert.match(terminal.stdout, /miss .*Expected: code-review .*Actual: NONE/);
+  assert.match(terminal.stdout, /Fix: .*keywords.*code-review/);
+  assert.match(terminal.stdout, /Fix: .*Not for .*pdf-reader/);
+  assert.match(terminal.stdout, /Fix: .*pdf-reader.*exclude it from code-review/);
+  assert.match(terminal.stdout, /code-review\s+\| pass .*\|\s+0\.0% \|\s+50\.0%/);
+  assert.match(terminal.stdout, /pdf-reader\s+\| pass .*\|\s+0\.0% \|\s+50\.0%/);
+  const md = run(root, ...args, '--format', 'markdown');
+  assert.ok(md.stdout.includes('Private \\| request &lt;/details&gt;'));
+  const file = join(root, 'README.md');
+  writeFileSync(file, `${startMarker}\n${endMarker}`);
+  const strict = run(root, ...args, '--strict', '--update-readme', 'README.md', '--format', 'json');
+  assert.equal(strict.status, 1);
+  const json = JSON.parse(strict.stdout);
+  assert.equal(json.evaluation.collisions[0].prompt, prompt);
+  assert.equal(json.readme.status, 'updated');
+  const updated = readFileSync(file, 'utf8');
+  assert.match(updated, /0%25%20%7C%20F-cf222e/);
+  assert.doesNotMatch(updated, /Private|Collision matrix|SKILL\.md|\d+ ms/);
+});
+
 test('honors --threshold and exits cleanly with an export hint when the selected key is missing', t => {
   const root = project(t);
   addSkill(root, 'review', 'Review code changes when the user requests feedback on a pull request.');
   assert.equal(run(root, 'init').status, 0);
-  const blocked = run(root, '--threshold', '9999', '--format', 'json');
+  const blocked = run(root, '--threshold', '9999', '--strict', '--format', 'json');
   assert.equal(blocked.status, 1);
   const { evaluation } = JSON.parse(blocked.stdout);
   assert.equal(evaluation.threshold, 9999);
   assert.equal(evaluation.collisions[0].actualSkill, 'NONE');
   assert.equal(run(root, '--threshold', 'NaN').status, 2);
-  const missing = spawnSync(process.execPath, [bin, '--mode', 'llm', '--provider', 'gemini'], {
-    cwd: root, encoding: 'utf8', env: { GEMINI_API_KEY: '' },
-  });
+  const missing = runWithEnv(root, { GEMINI_API_KEY: '' }, '--mode', 'llm', '--provider', 'gemini');
   assert.equal(missing.status, 2);
   assert.equal(missing.stderr.trim().split('\n').length, 1);
   assert.match(missing.stderr, /export GEMINI_API_KEY=/);
@@ -165,9 +366,7 @@ test('honors --threshold and exits cleanly with an export hint when the selected
 
 test('validates LLM configuration even when there are no cases to send', t => {
   const root = project(t);
-  const runLlm = (env, ...args) => spawnSync(process.execPath, [bin, '--mode', 'llm', ...args], {
-    cwd: root, encoding: 'utf8', env,
-  });
+  const runLlm = (env, ...args) => runWithEnv(root, env, '--mode', 'llm', ...args);
   const missing = runLlm({});
   assert.equal(missing.status, 2);
   assert.match(missing.stderr.trim(), /^skill-trigger: .*export OPENAI_API_KEY=.*$/);
@@ -177,6 +376,7 @@ test('validates LLM configuration even when there are no cases to send', t => {
   assert.match(empty.stderr, /requires --cmd/);
   const configured = runLlm(env);
   assert.equal(configured.status, 0);
+  assert.match(configured.stdout, /Mode: llm:gpt-4o-mini/);
   assert.match(configured.stdout, /skill-trigger init/);
 });
 
@@ -203,10 +403,10 @@ test('routes mixed Chinese and English queries by description, not by skill name
   assert.equal(evaluation.cases[0].selectedSkill, name);
   assert.equal(evaluation.cases[1].selectedSkill, 'NONE');
   assert.equal(evaluation.cases[0].prompt, query);
-  assert.match(badge, /skill--trigger-100%25-brightgreen/);
+  assert.match(badge, /skill--trigger-100%25%20%7C%20A%2B-2ea44f/);
   const terminal = run(root, ...args);
   assert.ok(terminal.stdout.includes(name));
-  assert.match(terminal.stdout, /Positive cases triggered: 1\/1/);
+  assert.match(terminal.stdout, /Accuracy: 2\/2 \(100\.0%\)/);
 });
 
 test('local routing ignores excluded tasks in English and Chinese descriptions', async () => {
@@ -229,14 +429,18 @@ test('shows the three token budgets and highlights grade D only in formatted rep
   writeFileSync(join(dir, 'references', 'notes.md'), 'abcd');
   const description = 'Review the code when a maintainer requests feedback on a patch.';
   writeFileSync(join(dir, 'SKILL.md'), `---\nname: review\ndescription: ${description}\n---\n${'a'.repeat(28004)}`);
-  const terminal = spawnSync(process.execPath, [bin], {
-    cwd: root, encoding: 'utf8', env: { ...process.env, FORCE_COLOR: '1', NO_COLOR: '' },
-  });
+  const terminal = runWithEnv(root, { FORCE_COLOR: '1' });
   assert.equal(terminal.status, 0, terminal.stderr);
-  assert.match(terminal.stdout, /Token grade: \x1b\[31mD \(context bloat\)\x1b\[0m/);
+  assert.match(terminal.stdout, /\x1b\[31mD\x1b\[0m/);
   assert.match(terminal.stdout, /Always-on: \d+ .*Body: 7001 .*References \(on demand\): 1/);
+  const plain = runWithEnv(root, { FORCE_COLOR: '1', NO_COLOR: '1' });
+  assert.doesNotMatch(plain.stdout, /\x1b/);
+  assert.match(plain.stdout, /D \(context bloat\).*references\//);
+  const [header, row] = plain.stdout.split('\n').filter(line => /^(?:Skill |review )/.test(line));
+  const positions = text => [...text.matchAll(/\|/g)].map(match => match.index);
+  assert.deepEqual(positions(row), positions(header));
   const markdown = run(root, '--format', 'markdown');
-  assert.match(markdown.stdout, /\*\*D \(context bloat\)\*\*/);
+  assert.match(markdown.stdout, /D \(context bloat\)/);
   assert.doesNotMatch(markdown.stdout, /\x1b/);
   const json = run(root, '--format', 'json');
   assert.equal(JSON.parse(json.stdout).skills[0].grade, 'D');

@@ -131,8 +131,8 @@ test('counts a wrong winner as both a false positive and a miss, not two failed 
   assert.equal(result.f1, 0.5);
   assert.equal(result.fpr, 1 / 3);
   assert.deepEqual(result.perSkill, [
-    { name: 'lint', tp: 1, fp: 0, fn: 1, precision: 1, recall: 0.5 },
-    { name: 'notes', tp: 1, fp: 2, fn: 1, precision: 1 / 3, recall: 0.5 },
+    { name: 'lint', tp: 1, fp: 0, fn: 1, precision: 1, recall: 0.5, fpr: 0 },
+    { name: 'notes', tp: 1, fp: 2, fn: 1, precision: 1 / 3, recall: 0.5, fpr: 2 / 5 },
   ]);
   assert.deepEqual(result.collisions.map(c => [c.id, c.expectedSkill, c.actualSkill]), [
     ['wrong', 'lint', 'notes'], ['miss', 'notes', 'NONE'], ['extra', 'NONE', 'notes'],

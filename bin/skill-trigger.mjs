@@ -4,18 +4,20 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { check } from '../src/check.mjs';
 import { discoverSkills } from '../src/discover.mjs';
-import { initEvals, readCases } from '../src/evals.mjs';
-import { badgeFor, formatReport, updateReadme } from '../src/report.mjs';
+import { readCases } from '../src/evals.mjs';
+import { badgeFor, formatReport, updateReadme } from '../src/reporter.mjs';
+import { initEvals } from '../src/scaffold.mjs';
 
 const help = `skill-trigger - Check SKILL.md files and evaluate skill routing
 
 Usage:
   skill-trigger [dir] [options]        Run check (default)
-  skill-trigger check [dir] [options]  Validate skills, estimate tokens and run available evaluations
-  skill-trigger init [dir] [options]   Create positive and negative cases without overwriting a file
+  skill-trigger check [dir] [options]  Validate skills, estimate tokens and evaluate routing
+  skill-trigger init [dir] [options]   Create two positive and two negative cases per skill
 
 Options:
   --eval <path>                     Evaluation file (default: evals/trigger-cases.json)
+  --force                           Overwrite an existing case file with init
   --mode local|llm                  Use offline BM25 (default) or an LLM router
   --threshold <score>               Minimum local score (default: auto)
   --provider <name>                 openai, anthropic, gemini or cli (default: detect from keys)
@@ -23,10 +25,11 @@ Options:
   --cmd <command>                   Read a routing decision from a CLI, e.g. "claude -p"
   --concurrency <count>             Maximum concurrent requests (default: 3)
   --timeout <ms>                    Per-request timeout in LLM mode (default: 30000)
-  --format terminal|markdown|json    Report format (default: terminal)
-  --badge                           Print a Markdown badge
-  --update-readme <path>            Insert or update the badge in a README
-  --strict                          Also fail on lint warnings, description overlaps or no skills
+  --format terminal|markdown|json    Terminal report (default), Markdown scorecard or JSON
+  --badge                           Include a copyable Markdown badge
+  --update-readme <file>            Update the marked badge and scorecard block
+  --strict                          Fail on warnings, no skills or accuracy below the minimum
+  --min-accuracy <0-100>            Minimum accuracy in strict mode (default: 85)
   -h, --help                        Show this help
   -v, --version                     Print the version
 
@@ -40,6 +43,7 @@ async function main() {
     allowPositionals: true,
     options: {
       eval: { type: 'string' },
+      force: { type: 'boolean' },
       mode: { type: 'string', default: 'local' },
       threshold: { type: 'string' },
       provider: { type: 'string' },
@@ -51,6 +55,7 @@ async function main() {
       badge: { type: 'boolean' },
       'update-readme': { type: 'string' },
       strict: { type: 'boolean' },
+      'min-accuracy': { type: 'string' },
       help: { type: 'boolean', short: 'h' },
       version: { type: 'boolean', short: 'v' },
     },
@@ -62,6 +67,7 @@ async function main() {
   }
   const command = ['check', 'init'].includes(positionals[0]) ? positionals.shift() : 'check';
   if (positionals.length > 1) throw new Error('Usage: skill-trigger [check|init] [dir] [options]');
+  if (values.force && command !== 'init') throw new Error('--force requires init.');
   if (!['local', 'llm'].includes(values.mode)) throw new Error('--mode must be local or llm.');
   if (!['terminal', 'markdown', 'json'].includes(values.format)) throw new Error('--format must be terminal, markdown or json.');
   if (values.eval === '' || values['update-readme'] === '') throw new Error('File paths cannot be empty.');
@@ -78,6 +84,13 @@ async function main() {
     if (!values.threshold.trim() || !Number.isFinite(threshold) || threshold < 0) throw new Error('--threshold must be a non-negative number.');
     values.threshold = threshold;
   }
+  if (values['min-accuracy'] !== undefined) {
+    const min = Number(values['min-accuracy']);
+    if (!values['min-accuracy'].trim() || !Number.isFinite(min) || min < 0 || min > 100) {
+      throw new Error('--min-accuracy must be a number between 0 and 100.');
+    }
+    values.minAccuracy = min;
+  }
   for (const key of ['concurrency', 'timeout']) {
     if (values[key] === undefined) continue;
     const n = Number(values[key]);
@@ -85,19 +98,21 @@ async function main() {
     values[key] = n;
   }
 
+  const start = performance.now();
   const root = resolve(positionals[0] ?? '.');
   const file = resolve(root, values.eval ?? 'evals/trigger-cases.json');
   const skills = discoverSkills(root);
   if (command === 'init') {
-    const result = initEvals(file, skills);
+    const result = initEvals(file, skills, values);
     return console.log(values.format === 'json' ? JSON.stringify(result) : `Created ${file} with ${result.caseCount} cases.`);
   }
 
   const report = await check(skills, readCases(file, values.eval === undefined), values);
+  report.durationMs = Math.round(performance.now() - start);
   const readme = values['update-readme'];
   if (values.badge || readme) report.badge = badgeFor(report);
-  if (readme) updateReadme(resolve(root, readme), report.badge);
-  console.log(formatReport(report, root, values.format));
+  if (readme) report.readme = updateReadme(resolve(root, readme), report);
+  process.stdout.write(formatReport(report, root, values.format) + '\n');
   if (!report.ok) process.exitCode = 1;
 }
 

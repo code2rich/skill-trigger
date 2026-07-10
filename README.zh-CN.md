@@ -14,7 +14,7 @@ node bin/skill-trigger.mjs init ./my-project
 node bin/skill-trigger.mjs check ./my-project --badge
 ```
 
-没有评测文件时，`check` 仍会执行规范检查和 Token 估算。`init` 会在目标目录下创建 `evals/trigger-cases.json`，为每个不同的 Skill 名称写入一条正样本和一条负样本，不会覆盖已有文件。建议将模板中的查询换成用户实际会提出的请求。
+没有评测文件时，`check` 仍会执行规范检查和 Token 估算。`init` 在目标目录下创建 `evals/trigger-cases.json`，为每个 Skill 生成四条模板：一次点名调用、一条基于描述关键词的任务和两条干扰请求。生成负样本时会优先使用描述中的排除条件。请将方括号中的内容替换成真实输入，并确认负样本不会触发其他 Skill。只有显式传入 `init --force` 才会覆盖已有文件。
 
 ## 检查内容
 
@@ -109,9 +109,44 @@ node bin/skill-trigger.mjs ./my-project --mode llm --provider cli --cmd "claude 
 
 ### 指标和等级
 
-准确率按选中的 Skill 是否完全符合预期计算。撞车矩阵列出每条失败用例的查询、期望和实际选择。期望 A 却选中 B 时，A 计一次漏触发，B 计一次误触发。精确率、召回率和 F1 基于所有 Skill 的合计计数。误触发率（FPR）是负样本中触发了任何 Skill 的比例。指标分母为零时记为零。
+准确率按选中的 Skill 是否完全符合预期计算。撞车矩阵列出每条失败用例的查询、期望和实际选择。期望 A 却选中 B 时，A 计一次漏触发，B 计一次误触发。精确率、召回率和 F1 基于所有 Skill 的合计计数。
+
+项目误触发率（FPR）是期望 `NONE` 的样本中触发了任何 Skill 的比例。单个 Skill 的 FPR 则是期望其他 Skill 或 `NONE` 的样本中，误选了该 Skill 的比例。分母为零时指标记为零。表中的短横线表示未运行评测。
 
 有样本时，无规范错误占 30 分，Token 效率占 20 分，触发 F1 占 50 分。无样本时，规范和 Token 效率分别占 60 分、40 分。Token 效率取各 Skill 等级得分的平均值（A：100%，B：75%，C：50%，D：25%）。总分四舍五入后，95 分及以上为 A+，90 分起为 A，80 分起为 B，70 分起为 C，低于 70 分为 F。
+
+## 报告与 README 徽章
+
+终端顶部显示项目分数、路由方式和耗时，下方表格按 Skill 展示规范检查结果、Token 预算、Token 等级、召回率和误触发率。失败用例会列出期望与实际选择，并给出修改建议。设置 `NO_COLOR=1` 可关闭颜色。
+
+```sh
+node bin/skill-trigger.mjs ./my-project --badge
+node bin/skill-trigger.mjs ./my-project --format markdown
+node bin/skill-trigger.mjs ./my-project --update-readme README.md
+```
+
+`--badge` 在终端报告末行单独输出可复制的 Markdown 链接。徽章显示四舍五入后的触发准确率和项目等级；没有样本时用项目分数代替百分比。Markdown 报告包含成绩卡，发现问题时还会附上可展开的诊断详情。
+
+如需更新已有 README，请将以下两个锚点单独成行放在代码块之外：
+
+```html
+<!-- skill-trigger:start -->
+<!-- skill-trigger:end -->
+```
+
+`--update-readme` 只把两个锚点之间的内容替换为徽章和成绩卡。写入的内容不含查询原文、文件路径、诊断详情和运行耗时。锚点缺失或存在歧义时，工具不会修改文件，而会输出可直接粘贴的片段。
+
+## CI 检查
+
+```sh
+node bin/skill-trigger.mjs ./my-project --strict --min-accuracy 90 --format json
+```
+
+即使检查未通过，JSON 输出也只有一个对象。`ok` 与退出状态一致，`evaluation.accuracy` 是 0 到 1 之间的比值。`--badge` 会添加 `badge` 字段，`--update-readme` 会添加 `readme.status`，需要手动粘贴时还会返回 `readme.snippet`。
+
+- `0`：没有规范错误。默认情况下，警告和路由失败只用于诊断。
+- `1`：出现规范错误。严格模式下，任何警告、未发现 Skill 或准确率低于门槛（默认 85%）也会导致失败。恰好达到门槛时通过；没有样本时不检查准确率。
+- `2`：参数、配置或运行时错误。错误信息写入标准错误流。
 
 ## 命令行参考
 
@@ -125,6 +160,7 @@ skill-trigger init [dir] [options]
 | 参数 | 作用 |
 | --- | --- |
 | `--eval <path>` | 读取或创建评测文件，默认为 `evals/trigger-cases.json`。 |
+| `--force` | 允许 `init` 覆盖已有评测文件。 |
 | `--mode local\|llm` | 选择路由方式，默认 `local`。 |
 | `--threshold <score>` | 设置非负的离线路由分数阈值，默认自动校准。 |
 | `--provider <name>` | 在 LLM 模式下选择 `openai`、`anthropic`、`gemini` 或 `cli`。 |
@@ -133,17 +169,11 @@ skill-trigger init [dir] [options]
 | `--concurrency <count>` | 限制并发请求数，默认 `3`。 |
 | `--timeout <ms>` | 设置单次 LLM 请求或 CLI 子进程的超时时间，默认 `30000` 毫秒。 |
 | `--format terminal\|markdown\|json` | 选择输出格式，默认 `terminal`。 |
-| `--badge` | 输出可粘贴到 Markdown 的检查状态或触发准确率徽章。 |
-| `--update-readme <path>` | 在已有 README 中插入或替换徽章。 |
-| `--strict` | 出现规范警告、描述重叠或未发现 Skill 时也返回失败。 |
+| `--badge` | 单独输出徽章链接，或添加到 JSON。 |
+| `--update-readme <file>` | 更新 README 锚点间的徽章和成绩卡。 |
+| `--strict` | 出现警告、描述重叠、未发现 Skill 或准确率过低时也返回失败。 |
+| `--min-accuracy <0-100>` | 设置严格模式的最低准确率百分比，默认 `85`。 |
 | `-h`、`--help` | 显示帮助。 |
 | `-v`、`--version` | 显示版本号。 |
-
-```sh
-node bin/skill-trigger.mjs ./my-project --strict --format json
-node bin/skill-trigger.mjs ./my-project --update-readme README.md
-```
-
-退出码：`0` 表示成功，`1` 表示检查或评测未通过，`2` 表示命令用法、配置或运行时错误。
 
 执行 `npm test` 运行测试。项目采用 [MIT 许可证](./LICENSE)。

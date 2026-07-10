@@ -1,16 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
-
-export function initEvals(file, skills) {
-  const names = [...new Set(skills.map(skill => skill.name))];
-  const cases = names.flatMap((name, i) => [
-    { id: `case-${2 * i + 1}`, prompt: `Use ${name}.`, expectedSkill: name, type: 'positive' },
-    { id: `case-${2 * i + 2}`, prompt: `What is ${17 + i} + 25?`, expectedSkill: null, type: 'negative' },
-  ]);
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify({ cases }, null, 2) + '\n', { flag: 'wx' });
-  return { file, caseCount: cases.length };
-}
+import { readFileSync } from 'node:fs';
 
 function caseList(data) {
   const cases = Array.isArray(data) ? data : data?.cases;

@@ -20,7 +20,7 @@ function stem(word) {
   return word.replace(/ation$/, 'at').replace(/(.{2}[^e])e$/, '$1');
 }
 
-export function tokenize(text) {
+export function keywords(text) {
   const normalized = text.normalize('NFKC')
     // Keep names such as MySQL distinct from SQL before dropping stopwords.
     .replace(/\b[A-Z][a-z]+[A-Z]{2,}\b/g, name => name.toLowerCase())
@@ -30,7 +30,11 @@ export function tokenize(text) {
   const words = /[^\x00-\x7f]/.test(normalized)
     ? Array.from(segmenter.segment(normalized)).filter(p => p.isWordLike).map(p => p.segment)
     : normalized.split(' ');
-  return words.filter(word => word && !stop.has(word)).map(stem);
+  return words.filter(word => word && !stop.has(word));
+}
+
+export function tokenize(text) {
+  return keywords(text).map(stem);
 }
 
 function bigrams(tokens) {
