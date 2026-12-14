@@ -24,6 +24,7 @@ export function keywords(text) {
   const normalized = text.normalize('NFKC')
     // Keep names such as MySQL distinct from SQL before dropping stopwords.
     .replace(/\b[A-Z][a-z]+[A-Z]{2,}\b/g, name => name.toLowerCase())
+    .replace(/\b([A-Z]{2,})s\b/g, '$1')
     .replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/[^\p{L}\p{N}]+/gu, ' ').toLowerCase();
@@ -35,6 +36,21 @@ export function keywords(text) {
 
 export function tokenize(text) {
   return keywords(text).map(stem);
+}
+
+// Background statements must neither trigger a skill nor veto a different one.
+const background = /\b(?:out of scope|not in scope|outside (?:the )?scope|(?:is|are) (?:already )?(?:done|settled|completed?|finished|resolved))\.?$/i;
+const conditional = /\b(?:if|whether|when|once|until|before|after|why|how|that|which|not (?:out of|outside))\b/i;
+const completed = /\u{5df2}\u{7ecf}?(?:\u{5b8c}\u{6210}|\u{89e3}\u{51b3})$/u;
+
+function taskText(prompt) {
+  return prompt.split(/(?<=[.!?])\s+|[,;\n\u{3002}\u{ff0c}\u{ff1b}]/u)
+    .filter(part => {
+      const clause = part.trim();
+      if (completed.test(clause)) return clause.includes('\u{662f}\u{5426}');
+      return !background.test(clause) || conditional.test(clause);
+    })
+    .join(' ');
 }
 
 function bigrams(tokens) {
@@ -97,7 +113,7 @@ export function createLocalRouter(catalog, { threshold } = {}) {
   }
 
   function route(prompt) {
-    const tokens = tokenize(prompt);
+    const tokens = tokenize(taskText(prompt));
     const query = new Set(tokens);
     const phrases = new Set(bigrams(tokens));
     // A literal skill command can name a stopword without making it a keyword in ordinary prose.
@@ -107,11 +123,20 @@ export function createLocalRouter(catalog, { threshold } = {}) {
     let best;
     for (const doc of docs) {
       let score = doc.name === invoked ? 2 * unit : 0;
-      for (const term of query) score += doc.tf.get(term) ?? 0;
+      let hits = 0;
+      for (const term of query) {
+        const weight = doc.tf.get(term);
+        if (weight === undefined) continue;
+        score += weight;
+        hits++;
+      }
       if (!score) continue;
       const phraseHits = intersectionSize(phrases, doc.phrases);
-      const fullName = doc.title.size && intersectionSize(doc.title, query) === doc.title.size;
+      const nameHits = intersectionSize(doc.title, query);
+      const fullName = nameHits && nameHits === doc.title.size;
       score += unit * (1.25 * phraseHits + (fullName ? 2 : 0));
+      // Keep full weight when the description covers at least half the query.
+      if (!nameHits && doc.name !== invoked) score *= Math.min(1, 2 * hits / query.size);
       // A complete exclusion vetoes even an exact name match. Partial matches cost less.
       let penalty = 0;
       for (const excluded of doc.exclusions) {

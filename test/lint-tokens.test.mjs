@@ -92,6 +92,7 @@ test('description-trigger-clarity distinguishes task signals from vague or exclu
   for (const description of [
     'Use when the user requests a compatibility report for a data export.',
     'Generate a release checklist for maintainers preparing a major release.',
+    'Draft release notes from the changelog when a team ships a new version.',
     'Audit package manifests and list dependencies with incompatible licenses.',
     'Migrate project settings from the previous configuration file format.',
     'Review incoming changes and summarize their impact on public interfaces.',

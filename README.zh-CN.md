@@ -1,179 +1,125 @@
-# skill-trigger
+# skill-trigger — Agent Skill 规范检查、Token 审计与触发评测
 
-[English](./README.md)
+skill-trigger 是一款零依赖的 Node.js 命令行工具，按 Agent Skills 规范检查 `SKILL.md` 文件，估算渐进式披露各阶段的 Token 预算，检测多个 Skill 之间的触发冲突，并为 Claude Code、Cursor、Codex 和 Antigravity 评测 Skill 路由准确率。
 
-检查 `SKILL.md` 规范、估算 Token 占用，并判断每条查询应触发哪个 Skill，或不触发任何 Skill。`skill-trigger` 会报告描述重叠、漏触发、误触发和错选。默认离线运行，只需 Node.js 20 或更高版本，无需安装第三方包。
+[![skill-trigger](https://img.shields.io/badge/skill--trigger-100%25%20%7C%20A%2B-2ea44f)](https://github.com/fonecc/skill-trigger) · [示例 Skill](./test/fixtures/skills) · [12 条评测用例](./test/fixtures/skills/evals/trigger-cases.json) · [English](./README.md)
 
-## 快速开始
+**Score: 100/100 (A+)** · Accuracy: 12/12 (100.0%) · Precision: 100.0% · Recall: 100.0% · F1: 100.0% · FPR: 0.0%
 
-在本仓库根目录运行以下命令，把 `./my-project` 替换为存放 Skill 的项目目录。
+| Skill | Lint | Always-On Tok | Body Tok | Grade | Recall | FPR |
+| --- | --- | ---: | ---: | :---: | ---: | ---: |
+| code-review | pass | 42 | 56 | A | 100.0% | 0.0% |
+| release-notes | pass | 39 | 53 | A | 100.0% | 0.0% |
+| test-plan | pass | 43 | 53 | A | 100.0% | 0.0% |
 
-```sh
-node bin/skill-trigger.mjs check ./my-project
-node bin/skill-trigger.mjs init ./my-project
-node bin/skill-trigger.mjs check ./my-project --badge
-```
+<sub>Benchmarked with [skill-trigger](https://github.com/fonecc/skill-trigger) · Mode: local · 12 cases</sub>
 
-没有评测文件时，`check` 仍会执行规范检查和 Token 估算。`init` 在目标目录下创建 `evals/trigger-cases.json`，为每个 Skill 生成四条模板：一次点名调用、一条基于描述关键词的任务和两条干扰请求。生成负样本时会优先使用描述中的排除条件。请将方括号中的内容替换成真实输入，并确认负样本不会触发其他 Skill。只有显式传入 `init --force` 才会覆盖已有文件。
+## 30 秒上手
 
-## 检查内容
-
-工具会递归扫描目标目录，包括 `skills/`、`.claude/skills/` 和 `.agents/skills/`，跳过 `node_modules`、`.git`、`dist`、`test/fixtures` 和符号链接。
-
-例如，把以下内容保存为 `skills/code-review/SKILL.md`：
-
-```markdown
----
-name: code-review
-description: 当用户请求审查代码改动时，检查 Pull Request 中的错误处理、回归问题和测试覆盖情况，给出带文件路径和行号的修改建议。不适用于撰写发布公告。
-metadata:
-  author: 开发团队
----
-# 代码审查
-
-检查改动涉及的代码路径，指出缺失的测试并附上文件路径和行号。
-```
-
-每条诊断包含 `ruleId`、`severity`（`error` 或 `warn`）和 `message`。能定位到原文时，`line` 给出从 1 开始的文件行号。
-
-| 规则 | 检查内容 |
-| --- | --- |
-| `frontmatter-valid` | YAML 前置元数据必须合法，`name` 和 `description` 必须为非空字符串。 |
-| `name-format` | `name` 必须与父目录名一致。长度为 1 到 64 个字符，只能用小写英文字母和数字，词组间可用单个连字符分隔。 |
-| `description-length` | 允许 30 到 1024 个字符。其中 30 到 59 个字符会触发警告。 |
-| `description-trigger-clarity` | 描述应说明做什么、何时触发。过于笼统的描述会触发警告。 |
-| `description-negative-boundary` | 多 Skill 项目应明确说明不适用的场景，避免误触发。 |
-| `broken-relative-links` | 相对链接和图片以 Skill 所在目录为基准，目标必须存在。 |
-| `body-length` | 正文超过 400 行警告，超过 600 行报错。可将详细资料拆到 `references/`。 |
-| `duplicate-name` | 项目内的 Skill 名称不得重复。 |
-
-描述值里可以直接使用中文全角冒号 `：`。如果含英文冒号加空格 `: `，请用引号包住整个值，或使用 `|`、`>` 多行块。解析器支持 UTF-8 中英混排的描述、元数据、正文和路径。命令行与诊断信息使用英文，用户输入的内容按原文保留。
-
-## Token 预算
-
-- `alwaysOnTokens`：每次会话都加载的名称和描述。`totalAlwaysOnTokens` 汇总项目内所有 Skill 的常驻开销。
-- `bodyTokens`：Skill 触发后加载的 Markdown 正文。
-- `referenceTokens`：该 Skill 的 `references/` 目录及其子目录下所有 UTF-8 文本的开销。按需加载，不影响等级，也不计入 `estimatedTokens`。
-
-普通文本按每 4 个字符约 1 个 Token 估算，每个单词至少 1 个。标点和符号各计 1 个，中日韩文字每个码点计 1.5 个。常驻和正文开销必须**同时达标**，取满足条件的最高等级。
-
-| 等级 | 常驻 Token | 正文 Token |
-| --- | ---: | ---: |
-| A | 不超过 120 | 不超过 2,500 |
-| B | 不超过 200 | 不超过 4,500 |
-| C | 不超过 300 | 不超过 7,000 |
-
-任一项超过 C 级上限即为 D 级。工具会醒目提示上下文膨胀，但不会单独导致检查失败。
-
-## 评测触发与路由
-
-将评测用例保存到 `evals/trigger-cases.json`，可以直接使用 JSON 数组，也可以用包含 `cases` 数组的对象。每条 `prompt` 只能有一个期望结果。将 `expectedSkill` 设为目标 Skill 的名称，或用 `null`、`"NONE"` 表示不应触发任何 Skill。
-
-```json
-{
-  "cases": [
-    { "id": "review", "prompt": "请审查这次代码改动。", "expectedSkill": "code-review", "type": "positive" },
-    { "id": "release", "prompt": "帮我起草一份发布公告。", "expectedSkill": null, "type": "negative" }
-  ]
-}
-```
-
-`id` 和 `type` 均可省略。`id` 必须是唯一的非空字符串，默认按顺序生成 `case-1`、`case-2` 等编号。`type` 必须与期望结果一致：已知 Skill 对应 `positive`，不触发对应 `negative`。也可以读取旧版 `skill`、`query`、`shouldTrigger` 格式，其中 `false` 现在表示期望 `NONE`。同一查询只路由一次，但每条样本都按原始顺序独立计分。
-
-### 离线路由
-
-默认路由器拆分驼峰式和连字符命名，归一化常见英文词尾，并使用 `Intl.Segmenter` 处理不带空格的中英混排文本。它用 BM25 对名称和描述打分，为名称与相邻短语匹配加分，对 `Do not use for`、`Not for`、`Exclude` 或“不适用于”等排除短语中的词扣分。完整命中排除短语时，该 Skill 不会被选中。
-
-得分最高、为正且达到阈值的 Skill 胜出，否则返回 `NONE`。默认阈值是仅出现于一个 Skill 的词所对应的逆文档频率的 1.5 倍。`--threshold 1.2` 设置的是绝对分值而非概率。调高阈值可以减少误触发。同分时按 Skill 名称排序。
-
-即使没有样本，工具也会检查每对 Skill 的正向描述词汇。如果 Jaccard 相似度超过 0.45，就会发出**描述重叠预警**。预警不计入预测失败次数，但会让 `--strict` 检查失败。
-
-### LLM 路由
+需要 Node.js 20 或更高版本。只有可选的 OpenAI 命令需要 `OPENAI_API_KEY`。
 
 ```sh
-node bin/skill-trigger.mjs ./my-project --mode llm --provider openai
-node bin/skill-trigger.mjs ./my-project --mode llm --provider cli --cmd "claude -p"
+npx skill-trigger ./skills
+npx skill-trigger init ./skills
+npx skill-trigger ./skills --mode llm --provider openai
+npx skill-trigger ./skills --update-readme README.md
 ```
 
-通过环境变量配置密钥。未指定 `--provider` 时，若传入 `--cmd` 则使用 `cli`，否则按下表顺序选择第一个已配置密钥的服务。可通过 `OPENAI_MODEL`、`ANTHROPIC_MODEL` 或 `GEMINI_MODEL` 更改默认模型。命令行参数 `--model` 优先级最高。
+`init` 为每个 Skill 生成两条正样本和两条负样本，写入 `skills/evals/trigger-cases.json`。把模板换成真实请求，再运行第一条命令。只有 `init --force` 会覆盖已有用例。
 
-| 服务 | 环境变量 | 默认模型 |
-| --- | --- | --- |
-| `openai` | `OPENAI_API_KEY` | `gpt-4o-mini` |
-| `anthropic` | `ANTHROPIC_API_KEY` | `claude-haiku-4-5-20251001` |
-| `gemini` | `GEMINI_API_KEY` | `gemini-2.5-flash` |
-
-使用 OpenAI 兼容服务时，将 `OPENAI_BASE_URL` 设为 API 根地址，例如 `https://openrouter.ai/api/v1`、`https://api.deepseek.com/v1` 或 `http://localhost:11434/v1`。本地 Ollama 可设置 `OPENAI_API_KEY=ollama`，再用 `--model` 指定已安装的模型。
-
-评测器只发送候选 Skill 的名称、描述和当前查询，不发送正文或预期答案。`cli` 模式通过标准输入传递路由指令和 JSON，不使用 Shell 展开，也不需要 API Key。所有服务都必须返回单个 JSON 对象，例如 `{"selectedSkill":"code-review","confidence":0.93,"reason":"The user requested a patch review."}`。超时或响应无效时，评测会停止并报错，不计为漏触发。
-
-### 指标和等级
-
-准确率按选中的 Skill 是否完全符合预期计算。撞车矩阵列出每条失败用例的查询、期望和实际选择。期望 A 却选中 B 时，A 计一次漏触发，B 计一次误触发。精确率、召回率和 F1 基于所有 Skill 的合计计数。
-
-项目误触发率（FPR）是期望 `NONE` 的样本中触发了任何 Skill 的比例。单个 Skill 的 FPR 则是期望其他 Skill 或 `NONE` 的样本中，误选了该 Skill 的比例。分母为零时指标记为零。表中的短横线表示未运行评测。
-
-有样本时，无规范错误占 30 分，Token 效率占 20 分，触发 F1 占 50 分。无样本时，规范和 Token 效率分别占 60 分、40 分。Token 效率取各 Skill 等级得分的平均值（A：100%，B：75%，C：50%，D：25%）。总分四舍五入后，95 分及以上为 A+，90 分起为 A，80 分起为 B，70 分起为 C，低于 70 分为 F。
-
-## 报告与 README 徽章
-
-终端顶部显示项目分数、路由方式和耗时，下方表格按 Skill 展示规范检查结果、Token 预算、Token 等级、召回率和误触发率。失败用例会列出期望与实际选择，并给出修改建议。设置 `NO_COLOR=1` 可关闭颜色。
-
-```sh
-node bin/skill-trigger.mjs ./my-project --badge
-node bin/skill-trigger.mjs ./my-project --format markdown
-node bin/skill-trigger.mjs ./my-project --update-readme README.md
-```
-
-`--badge` 在终端报告末行单独输出可复制的 Markdown 链接。徽章显示四舍五入后的触发准确率和项目等级；没有样本时用项目分数代替百分比。Markdown 报告包含成绩卡，发现问题时还会附上可展开的诊断详情。
-
-如需更新已有 README，请将以下两个锚点单独成行放在代码块之外：
+**分享成绩。** 将以下锚点放入 README。最后一条命令只更新锚点之间的内容。工具优先查找 `skills/README.md`，再查找项目根目录的 README。没有锚点时只输出可粘贴的片段。
 
 ```html
 <!-- skill-trigger:start -->
 <!-- skill-trigger:end -->
 ```
 
-`--update-readme` 只把两个锚点之间的内容替换为徽章和成绩卡。写入的内容不含查询原文、文件路径、诊断详情和运行耗时。锚点缺失或存在歧义时，工具不会修改文件，而会输出可直接粘贴的片段。
+## 为什么用 `skill-trigger`？
 
-## CI 检查
+你的 Agent Skill 该触发时能命中吗？会不会抢走其他 Skill 的请求、挤占上下文？零依赖，1 秒本地检查，生成 README 徽章。
 
-```sh
-node bin/skill-trigger.mjs ./my-project --strict --min-accuracy 90 --format json
+| | 静态检查工具 | 完整 Agent 沙箱 | `skill-trigger` |
+| --- | --- | --- | --- |
+| 检查方式 | 检查文件 | 运行 Agent、工具和任务 | 约 1 秒本地路由模拟，或真实模型路由 |
+| 选错 Skill | 不测触发 | 查看执行轨迹 | 撞车矩阵列出期望、实际选择和修复建议 |
+| 上下文开销 | 文件大小 | 整次会话用量 | 分开统计常驻、正文、按需加载的 Token |
+| 环境要求 | 规则配置 | 运行环境、凭据和沙箱 | 只需 Node.js，零依赖 |
+
+<details><summary>评测用例、路由和报告</summary>
+
+每条请求只能选中一个 Skill，也可以一个都不选。文件支持 JSON 数组或 `{"cases": [...]}` 包装格式。`null` 和 `"NONE"` 均表示不应触发任何 Skill。
+
+```json
+[
+  { "prompt": "Check the error handling in this patch.", "expectedSkill": "code-review" },
+  { "prompt": "How do I run the tests locally?", "expectedSkill": null }
+]
 ```
 
-即使检查未通过，JSON 输出也只有一个对象。`ok` 与退出状态一致，`evaluation.accuracy` 是 0 到 1 之间的比值。`--badge` 会添加 `badge` 字段，`--update-readme` 会添加 `readme.status`，需要手动粘贴时还会返回 `readme.snippet`。
+也支持 `expectedSkills` 数组：`[]` 表示不触发，`["code-review"]` 表示触发指定的一个 Skill。`shouldActivate` 只针对 `skill` 字段指定的对象，设为 `false` 时仍可要求触发另一个 Skill。
 
-- `0`：没有规范错误。默认情况下，警告和路由失败只用于诊断。
-- `1`：出现规范错误。严格模式下，任何警告、未发现 Skill 或准确率低于门槛（默认 85%）也会导致失败。恰好达到门槛时通过；没有样本时不检查准确率。
-- `2`：参数、配置或运行时错误。错误信息写入标准错误流。
+- **本地路由：** BM25 对名称和描述打分，支持中英混排。降低零散匹配的权重，忽略明确标为范围外的任务。用 `Not for ...` 或“不适用于”排除任务。`--threshold` 设置最低匹配分。描述的 Jaccard 相似度超过 0.45 即告警，无需评测用例。
+- **模型路由：** 设置 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY` 或 `GEMINI_API_KEY`，也可使用 `--mode llm --provider cli --cmd "claude -p"`。只向路由器提供名称、描述和当前查询。`--model` 指定模型，`OPENAI_BASE_URL` 接入兼容服务。
+- **输出：** `--format json` 供 CI 读取，`--format markdown --badge` 生成报告，`NO_COLOR=1` 关闭颜色。写回 README 的内容不含查询原文和诊断详情。
+- **复现首屏成绩：** 在本仓库运行 `node bin/skill-trigger.mjs test/fixtures/skills --format markdown --badge`。
 
-## 命令行参考
+</details>
 
-```text
-skill-trigger [check] [dir] [options]
-skill-trigger init [dir] [options]
-```
+## 规则与评分
 
-`dir` 默认为当前目录。选项中的相对路径均以 `dir` 为基准。
-
-| 参数 | 作用 |
+| 规则 | 检查内容 |
 | --- | --- |
-| `--eval <path>` | 读取或创建评测文件，默认为 `evals/trigger-cases.json`。 |
-| `--force` | 允许 `init` 覆盖已有评测文件。 |
-| `--mode local\|llm` | 选择路由方式，默认 `local`。 |
-| `--threshold <score>` | 设置非负的离线路由分数阈值，默认自动校准。 |
-| `--provider <name>` | 在 LLM 模式下选择 `openai`、`anthropic`、`gemini` 或 `cli`。 |
-| `--model <name>` | 覆盖 API 服务的默认模型。 |
-| `--cmd <command>` | 通过本机 CLI 路由，例如 `--cmd "claude -p"`。 |
-| `--concurrency <count>` | 限制并发请求数，默认 `3`。 |
-| `--timeout <ms>` | 设置单次 LLM 请求或 CLI 子进程的超时时间，默认 `30000` 毫秒。 |
-| `--format terminal\|markdown\|json` | 选择输出格式，默认 `terminal`。 |
-| `--badge` | 单独输出徽章链接，或添加到 JSON。 |
-| `--update-readme <file>` | 更新 README 锚点间的徽章和成绩卡。 |
-| `--strict` | 出现警告、描述重叠、未发现 Skill 或准确率过低时也返回失败。 |
-| `--min-accuracy <0-100>` | 设置严格模式的最低准确率百分比，默认 `85`。 |
-| `-h`、`--help` | 显示帮助。 |
-| `-v`、`--version` | 显示版本号。 |
+| `frontmatter-valid` | 前置元数据合法，`name` 和 `description` 非空。值含英文冒号加空格 `: ` 时需加引号。 |
+| `name-format` | 与父目录同名，1–64 个小写英文字母或数字，词间可用单个连字符。 |
+| `description-length` | 30–1,024 个字符，30–59 个字符时警告。 |
+| `description-trigger-clarity` | 任务或触发条件不清晰时警告。 |
+| `description-negative-boundary` | 多 Skill 项目未说明排除场景时警告。 |
+| `broken-relative-links` | 相对链接和图片的目标必须存在。 |
+| `body-length` | 正文超过 400 行警告，超过 600 行报错。 |
+| `duplicate-name` | Skill 名称不得重复。 |
 
-执行 `npm test` 运行测试。项目采用 [MIT 许可证](./LICENSE)。
+| Token 等级 | A | B | C | D |
+| --- | ---: | ---: | ---: | ---: |
+| 常驻：名称和描述 | ≤120 | ≤200 | ≤300 | >300 |
+| 触发后加载：正文 | ≤2,500 | ≤4,500 | ≤7,000 | >7,000 |
+| 效率得分 | 100% | 75% | 50% | 25% |
+
+两项取较差等级。按需加载的 `references/` 不扣分。**项目总分** = 规范无错误 30% + 平均 Token 效率 20% + F1 50%。无用例时规范占 60%，效率占 40%。等级：A+ ≥95，A ≥90，B ≥80，C ≥70，低于 70 为 F。
+
+**退出码：** `0` 通过 · `1` 规范错误 · `2` 用法、配置或运行时错误。启用 `--strict` 后，出现警告、未发现 Skill 或准确率低于 `--min-accuracy`（默认 85%）时也返回 `1`。没有用例时不检查准确率。
+
+## 常见问题
+
+### 如何测试我的 SKILL.md 在 Claude Code 或 Cursor 中是否真的会触发？
+
+运行 `npx skill-trigger init ./skills`，在 `skills/evals/trigger-cases.json` 中填入应触发和不应触发的请求，再运行 `npx skill-trigger ./skills`。要确认客户端的实际行为，请在 Claude Code 或 Cursor 中输入同一组请求，查看加载了哪个 Skill。
+
+### 如何检测多个 Agent Skill 之间的触发冲突？
+
+用 `npx skill-trigger ./skills` 一起扫描所有 Skill。即使没有用例，工具也会标出描述相似的 Skill。若有用例未通过，撞车矩阵会并排列出期望和实际选中的 Skill。
+
+### skill-trigger 需要 LLM API Key 吗？
+
+不需要。默认的 `--mode local` 完全离线，无需 API Key，小型用例集通常约 1 秒跑完。需要用模型评测路由时，再启用 `--mode llm`。
+
+## GitHub Actions
+
+已有 PR 工作流时，在检出代码后添加以下步骤：
+
+```yaml
+- name: Check skill triggers
+  env: { npm_config_yes: 'true' }
+  run: npx skill-trigger ./skills --strict
+```
+
+也可将以下完整工作流保存为 `.github/workflows/skills.yml`：
+
+```yaml
+on: pull_request
+jobs:
+  skills:
+    runs-on: ubuntu-latest
+    steps: [{ uses: actions/checkout@v4 }, { run: npx skill-trigger ./skills --strict }]
+```
+
+[MIT 许可证](./LICENSE) · `npm test` · `npx skill-trigger --help`

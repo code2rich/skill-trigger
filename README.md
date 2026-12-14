@@ -1,179 +1,125 @@
-# skill-trigger
+# skill-trigger — Agent Skill Linter, Token Auditor & Trigger Evaluator
 
-[Read in Simplified Chinese](./README.zh-CN.md)
+skill-trigger is a zero-dependency Node.js CLI that validates SKILL.md files against the Agent Skills specification, estimates progressive-disclosure token budgets, detects multi-skill trigger collisions, and benchmarks routing accuracy for Claude Code, Cursor, Codex, and Antigravity.
 
-Check `SKILL.md` files, measure their token footprint and test whether each prompt selects the right skill or none at all. `skill-trigger` flags competing descriptions, missed triggers and false positives. It runs offline by default with Node.js 20 or later and no third-party packages.
+[![skill-trigger](https://img.shields.io/badge/skill--trigger-100%25%20%7C%20A%2B-2ea44f)](https://github.com/fonecc/skill-trigger) · [Sample skills](./test/fixtures/skills) · [12 test prompts](./test/fixtures/skills/evals/trigger-cases.json) · [Simplified Chinese](./README.zh-CN.md)
 
-## Quick start
+**Score: 100/100 (A+)** · Accuracy: 12/12 (100.0%) · Precision: 100.0% · Recall: 100.0% · F1: 100.0% · FPR: 0.0%
 
-Run these commands from the repository root. Replace `./my-project` with the directory containing your skills.
+| Skill | Lint | Always-On Tok | Body Tok | Grade | Recall | FPR |
+| --- | --- | ---: | ---: | :---: | ---: | ---: |
+| code-review | pass | 42 | 56 | A | 100.0% | 0.0% |
+| release-notes | pass | 39 | 53 | A | 100.0% | 0.0% |
+| test-plan | pass | 43 | 53 | A | 100.0% | 0.0% |
 
-```sh
-node bin/skill-trigger.mjs check ./my-project
-node bin/skill-trigger.mjs init ./my-project
-node bin/skill-trigger.mjs check ./my-project --badge
-```
+<sub>Benchmarked with [skill-trigger](https://github.com/fonecc/skill-trigger) · Mode: local · 12 cases</sub>
 
-`check` works without a case file. `init` creates `evals/trigger-cases.json` with four prompts per skill: a direct invocation, a task based on description keywords and two distractors. It uses explicit exclusions when available. Replace bracketed text with real inputs and check that no skill should handle each negative prompt. To replace an existing suite, run `init` with `--force`.
+## Quick Start (30 seconds)
 
-## What gets checked
-
-Discovery walks the target directory recursively, including `skills/`, `.claude/skills/` and `.agents/skills/`. It skips `node_modules`, `.git`, `dist`, `test/fixtures` and symbolic links.
-
-For example, save this as `skills/code-review/SKILL.md`:
-
-```markdown
----
-name: code-review
-description: "Review code changes when a pull request needs feedback on tests or error handling. Not for release notes."
-metadata:
-  author: Engineering
----
-# Code review
-
-Check the changed code paths and report missing tests with file and line numbers.
-```
-
-Each finding has a `ruleId`, `severity` (`error` or `warn`), `message` and, when available, a one-based `line` in the original file.
-
-| Rule | Check |
-| --- | --- |
-| `frontmatter-valid` | Provide valid YAML frontmatter with non-empty `name` and `description` strings. |
-| `name-format` | Match the parent directory exactly. Use 1-64 lowercase ASCII letters or digits with single hyphens between words. |
-| `description-length` | Use 30-1024 characters. Descriptions of 30-59 characters trigger a warning. |
-| `description-trigger-clarity` | Describe what the skill does and when to use it. Vague descriptions trigger a warning. |
-| `description-negative-boundary` | In multi-skill projects, state when not to use the skill to avoid overlap. |
-| `broken-relative-links` | Relative links and images must exist on disk, resolved from the skill directory. |
-| `body-length` | More than 400 body lines triggers a warning; more than 600 is an error. Move details to `references/`. |
-| `duplicate-name` | Use a unique skill name across the project. |
-
-Quote a value containing an ASCII colon followed by a space (`: `), or use a literal (`|`) or folded (`>`) block. A fullwidth colon (U+FF1A) in a value is ordinary text. The parser preserves UTF-8 descriptions, metadata, Markdown and paths, including mixed Chinese and English text.
-
-## Token budgets
-
-- `alwaysOnTokens`: the name and description loaded for every session. `totalAlwaysOnTokens` sums this cost across the project.
-- `bodyTokens`: the Markdown body loaded when the skill triggers.
-- `referenceTokens`: all UTF-8 text files under the skill's `references/` directory, including nested folders. On-demand references do not affect the grade or `estimatedTokens`.
-
-The estimate uses one token per four ordinary characters, with a minimum of one per word. Punctuation and symbols count as one token each, and CJK characters count as 1.5 each. The first grade that fits **both** budgets wins.
-
-| Grade | Always-on tokens | Body tokens |
-| --- | ---: | ---: |
-| A | Up to 120 | Up to 2,500 |
-| B | Up to 200 | Up to 4,500 |
-| C | Up to 300 | Up to 7,000 |
-
-Grade D flags context bloat when either limit for C is exceeded. It does not fail the check by itself.
-
-## Evaluate routing
-
-Save cases in `evals/trigger-cases.json` as a JSON array or an object with a `cases` array. Each `prompt` expects one skill name in `expectedSkill`, or `null` or `"NONE"` if no skill should trigger.
-
-```json
-{
-  "cases": [
-    { "id": "review", "prompt": "Review code changes in this patch.", "expectedSkill": "code-review", "type": "positive" },
-    { "id": "release", "prompt": "Draft release notes.", "expectedSkill": null, "type": "negative" }
-  ]
-}
-```
-
-`id` and `type` are optional. IDs must be unique, non-empty strings and default to `case-1`, `case-2`, etc. The type must match the expected outcome: `positive` for a known skill and `negative` for no skill. Legacy `skill`, `query`, `shouldTrigger` cases are also accepted: `false` now expects `NONE`. The router makes one decision per distinct prompt and scores every case in file order.
-
-### Local routing
-
-The default router splits camelCase and kebab-case, normalizes common English word endings and uses `Intl.Segmenter` for mixed Chinese and English text. It ranks skill names and descriptions with BM25, boosts name and phrase matches, and penalizes terms in `Do not use for`, `Not for` and `Exclude` clauses. A complete exclusion vetoes the match.
-
-The highest positive score at or above the cutoff wins. The automatic cutoff is 1.5 times the inverse document frequency of a term unique to one skill. Use `--threshold 1.2` to set an absolute score, not a probability. Increase it to reduce false positives. Equal scores break by skill name.
-
-A **description overlap warning** reports pairs whose positive description terms have a Jaccard similarity above 0.45, even without cases. It does not count as a failed prediction. `--strict` treats it as a failure.
-
-### LLM routing
+Node.js 20+. Only the optional OpenAI command needs `OPENAI_API_KEY`.
 
 ```sh
-node bin/skill-trigger.mjs ./my-project --mode llm --provider openai
-node bin/skill-trigger.mjs ./my-project --mode llm --provider cli --cmd "claude -p"
+npx skill-trigger ./skills
+npx skill-trigger init ./skills
+npx skill-trigger ./skills --mode llm --provider openai
+npx skill-trigger ./skills --update-readme README.md
 ```
 
-Set the provider's key in your environment. Without `--provider`, `--cmd` selects `cli`; otherwise the first configured key in the table wins. Use `OPENAI_MODEL`, `ANTHROPIC_MODEL` or `GEMINI_MODEL` to change the default model. `--model` takes precedence.
+`init` writes two positive and two negative prompts per skill to `skills/evals/trigger-cases.json`. Replace the templates with real requests, then rerun the first command. Only `init --force` overwrites cases.
 
-| Provider | Key | Default model |
-| --- | --- | --- |
-| `openai` | `OPENAI_API_KEY` | `gpt-4o-mini` |
-| `anthropic` | `ANTHROPIC_API_KEY` | `claude-haiku-4-5-20251001` |
-| `gemini` | `GEMINI_API_KEY` | `gemini-2.5-flash` |
-
-For an OpenAI-compatible endpoint, set `OPENAI_BASE_URL` to its API root, e.g. `https://openrouter.ai/api/v1`, `https://api.deepseek.com/v1` or `http://localhost:11434/v1`. For Ollama, set `OPENAI_API_KEY=ollama` and pass a locally installed model name.
-
-The router sends only candidate names, descriptions and the current prompt, never skill bodies or expected answers. The `cli` provider accepts a command that reads instructions and JSON from stdin without shell expansion. It needs no API key. All providers must return a single JSON object such as `{"selectedSkill":"code-review","confidence":0.93,"reason":"The user requested a patch review."}`. A timeout or invalid response stops the run rather than counting as a missed trigger.
-
-### Metrics and grades
-
-Accuracy measures exact selections. The collision matrix lists each failed case with its prompt, expected skill and actual winner. Selecting B instead of A counts as one miss for A and one false positive for B. Precision, recall and F1 use the pooled skill counts.
-
-Project FPR is the fraction of `NONE` cases that triggered any skill. A skill's FPR is the fraction of cases that selected it when the expected answer was something else (another skill or `NONE`). Rates with a zero denominator are zero. A dash in the table means there were no cases to evaluate.
-
-With cases, the project score gives 30 points for zero lint errors, 20 for token efficiency and 50 for F1. Without cases the weights are 60 and 40 for lint and tokens. Token efficiency averages the per-skill grades (A: 100%, B: 75%, C: 50%, D: 25%). The rounded score determines the project grade: A+ at 95, A at 90, B at 80, C at 70 and F below 70.
-
-## Reports and README badges
-
-The terminal report shows the project score, router and elapsed time, then lint status, token budgets, token grade, recall and FPR for each skill. Failed cases include the expected and actual choices with a suggested fix. Set `NO_COLOR=1` for plain text.
-
-```sh
-node bin/skill-trigger.mjs ./my-project --badge
-node bin/skill-trigger.mjs ./my-project --format markdown
-node bin/skill-trigger.mjs ./my-project --update-readme README.md
-```
-
-`--badge` prints a standalone Markdown link on the last line of the terminal report. The badge shows rounded trigger accuracy and the project grade. Without cases it shows points instead of a percentage. Markdown reports include the scorecard and, when needed, expandable diagnostics.
-
-To update an existing README, place these markers on separate lines outside code blocks:
+**Share the result.** Put these markers in your README. The last command updates only the block between them. It checks `skills/README.md` first, then the project README. No markers? It prints a block to paste instead.
 
 ```html
 <!-- skill-trigger:start -->
 <!-- skill-trigger:end -->
 ```
 
-`--update-readme` replaces only the text between the markers with the badge and scorecard. The shared block excludes prompts, paths, diagnostics and timing. If the markers are missing or ambiguous, the file stays untouched and the command prints a block to paste.
+## Why `skill-trigger`?
 
-## CI checks
+Test whether your AI Agent Skills actually trigger, don't collide, and don't bloat context — zero dependencies, 1-second local check + README badge.
 
-```sh
-node bin/skill-trigger.mjs ./my-project --strict --min-accuracy 90 --format json
+| | Static linter | Full agent sandbox | `skill-trigger` |
+| --- | --- | --- | --- |
+| What runs? | File checks | Agent, tools and tasks | ~1 s local routing simulation or LLM routing |
+| Wrong skill? | Not tested | Inspect execution traces | Collision matrix: expected vs. actual, with fixes |
+| Context cost? | File size | Session usage | Always-on, body and on-demand tokens |
+| Setup | Rule config | Runtime, credentials, sandbox | Node.js only, zero dependencies |
+
+<details><summary>Cases, routers and reports</summary>
+
+Each prompt selects one skill or none. Use a JSON array or wrap it in `{"cases": [...]}`. `null` and `"NONE"` mean no skill should fire.
+
+```json
+[
+  { "prompt": "Check the error handling in this patch.", "expectedSkill": "code-review" },
+  { "prompt": "How do I run the tests locally?", "expectedSkill": null }
+]
 ```
 
-JSON output is a single object, even when a check fails. `ok` reflects the exit policy; `evaluation.accuracy` is a ratio from 0 to 1. `--badge` adds `badge`, and `--update-readme` adds `readme.status` and, when needed, `readme.snippet`.
+`expectedSkills` also accepts `[]` for no match or `["code-review"]` for a single target. `shouldActivate` refers only to the named `skill`: `false` can still mean another skill should fire.
 
-- `0`: no lint errors. By default, warnings and misroutes are diagnostic only.
-- `1`: a lint error, or in strict mode any warning, an empty scan or accuracy below the minimum (default 85%). The cutoff is inclusive and skipped when there are no cases.
-- `2`: invalid arguments, configuration or runtime errors. Errors go to stderr.
+- **Local:** BM25 ranks names and descriptions, including mixed English and Chinese. It discounts incidental matches and ignores work marked out of scope. `Not for ...` excludes tasks. `--threshold` sets the minimum score. Description overlap above 0.45 Jaccard warns even without cases.
+- **LLM:** Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY`, or use `--mode llm --provider cli --cmd "claude -p"`. Only names, descriptions and the prompt go to the router. Override with `--model` or use `OPENAI_BASE_URL` for compatible APIs.
+- **Output:** `--format json` for CI, `--format markdown --badge` for a report, `NO_COLOR=1` for plain text. README updates omit prompts and diagnostics.
+- **Reproduce the example:** `node bin/skill-trigger.mjs test/fixtures/skills --format markdown --badge` from this checkout.
 
-## CLI reference
+</details>
 
-```text
-skill-trigger [check] [dir] [options]
-skill-trigger init [dir] [options]
-```
+## Rules & Scoring
 
-`dir` defaults to the current directory. Relative paths passed to options resolve from `dir`.
-
-| Option | Behavior |
+| Rule | Check |
 | --- | --- |
-| `--eval <path>` | Read or create a case file. Defaults to `evals/trigger-cases.json`. |
-| `--force` | Let `init` overwrite an existing case file. |
-| `--mode local\|llm` | Select a router. Defaults to `local`. |
-| `--threshold <score>` | Set a non-negative minimum local score. Defaults to automatic calibration. |
-| `--provider <name>` | Select `openai`, `anthropic`, `gemini` or `cli` in LLM mode. |
-| `--model <name>` | Override the API provider's model. |
-| `--cmd <command>` | Run a CLI router, e.g. `--cmd "claude -p"`. |
-| `--concurrency <count>` | Limit concurrent requests. Defaults to `3`. |
-| `--timeout <ms>` | Limit each LLM request or CLI process to `30000` ms by default. |
-| `--format terminal\|markdown\|json` | Select the output format. Defaults to `terminal`. |
-| `--badge` | Print a standalone badge or include it in JSON. |
-| `--update-readme <file>` | Refresh the badge and scorecard between README markers. |
-| `--strict` | Also fail on warnings, description overlaps, no skills or low accuracy. |
-| `--min-accuracy <0-100>` | Set the strict accuracy floor in percent. Defaults to `85`. |
-| `-h`, `--help` | Show help. |
-| `-v`, `--version` | Print the version. |
+| `frontmatter-valid` | Valid frontmatter with nonempty `name` and `description`. Quote values containing `: `. |
+| `name-format` | Match the parent folder. Use 1-64 lowercase ASCII letters or digits with single hyphens. |
+| `description-length` | 30-1,024 characters. Warn at 30-59. |
+| `description-trigger-clarity` | Warn if the task or trigger is unclear. |
+| `description-negative-boundary` | Warn if a skill in a collection lacks exclusions. |
+| `broken-relative-links` | Local links and images must resolve. |
+| `body-length` | Warn above 400 lines. Error above 600. |
+| `duplicate-name` | Each skill name must be unique. |
 
-Run `npm test` to execute the test suite. [MIT License](./LICENSE).
+| Token grade | A | B | C | D |
+| --- | ---: | ---: | ---: | ---: |
+| Always-on: name + description | ≤120 | ≤200 | ≤300 | >300 |
+| Body: loaded on trigger | ≤2,500 | ≤4,500 | ≤7,000 | >7,000 |
+| Efficiency | 100% | 75% | 50% | 25% |
+
+The worse grade wins. On-demand `references/` do not count. **Score** = 30% clean lint + 20% mean efficiency + 50% F1. Without cases: 60% lint + 40% efficiency. Grades: A+ ≥95, A ≥90, B ≥80, C ≥70, F below 70.
+
+**Exit codes:** `0` pass · `1` lint errors · `2` usage, configuration or runtime errors. `--strict` also returns `1` for warnings, no skills or accuracy below `--min-accuracy` (default 85%). No cases means no accuracy gate.
+
+## FAQ
+
+### How do I test whether my SKILL.md actually triggers in Claude Code or Cursor?
+
+Run `npx skill-trigger init ./skills`, add prompts that should and shouldn't trigger the skill to `skills/evals/trigger-cases.json`, then run `npx skill-trigger ./skills`. To verify actual activation, replay the same prompts in Claude Code or Cursor and check which skill loads.
+
+### How do I detect trigger collisions between multiple agent skills?
+
+Scan all skills together with `npx skill-trigger ./skills`. Overlap warnings flag similar descriptions even without test cases. For failed cases, the collision matrix shows the expected and selected skills side by side.
+
+### Does skill-trigger require an LLM API key?
+
+No. The default `--mode local` runs offline without an API key and typically finishes in about one second for a small suite. Use `--mode llm` for optional model-based routing.
+
+## GitHub Actions
+
+Add this step to a PR job after checkout:
+
+```yaml
+- name: Check skill triggers
+  env: { npm_config_yes: 'true' }
+  run: npx skill-trigger ./skills --strict
+```
+
+Or save this workflow as `.github/workflows/skills.yml`:
+
+```yaml
+on: pull_request
+jobs:
+  skills:
+    runs-on: ubuntu-latest
+    steps: [{ uses: actions/checkout@v4 }, { run: npx skill-trigger ./skills --strict }]
+```
+
+[MIT](./LICENSE) · `npm test` · `npx skill-trigger --help`

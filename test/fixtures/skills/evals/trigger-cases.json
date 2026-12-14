@@ -1,0 +1,16 @@
+{
+  "cases": [
+    { "id": "review", "prompt": "Review this pull request for regressions.", "expectedSkill": "code-review" },
+    { "id": "errors", "prompt": "Check the error handling in this patch.", "expectedSkill": "code-review" },
+    { "id": "coverage", "prompt": "What tests are missing from this pull request?", "expectedSkill": "code-review" },
+    { "id": "changelog", "prompt": "Turn the changelog into release notes.", "expectedSkill": "release-notes" },
+    { "id": "summary", "prompt": "Summarize the merged pull requests for our next release.", "expectedSkill": "release-notes" },
+    { "id": "version", "prompt": "Draft the release notes for version 2.4.", "expectedSkill": "release-notes" },
+    { "id": "checkout", "prompt": "Create a test plan for the new checkout flow.", "expectedSkill": "test-plan" },
+    { "id": "filters", "prompt": "List edge cases and acceptance criteria for the search filter.", "expectedSkill": "test-plan" },
+    { "id": "qa", "prompt": "What regression coverage do we need for QA?", "expectedSkill": "test-plan" },
+    { "id": "bump", "prompt": "Bump the version in package.json.", "expectedSkill": null },
+    { "id": "run", "prompt": "How do I run the tests locally?", "expectedSkill": null },
+    { "id": "ci", "prompt": "Set up continuous integration for this repository.", "expectedSkill": "NONE" }
+  ]
+}

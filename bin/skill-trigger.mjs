@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { check } from '../src/check.mjs';
 import { discoverSkills } from '../src/discover.mjs';
@@ -33,7 +33,8 @@ Options:
   -h, --help                        Show this help
   -v, --version                     Print the version
 
-The default directory is the current directory. Relative paths resolve from [dir].
+Relative paths resolve from [dir] (default: current directory). When scanning a direct
+subdirectory, --update-readme also looks in the current directory for a missing filename.
 Example: {"cases":[{"id":"case-1","prompt":"Review this code","expectedSkill":"review","type":"positive"}]}
 Use null or "NONE" for negative cases. LLM mode detects OPENAI_API_KEY,
 ANTHROPIC_API_KEY or GEMINI_API_KEY. Only names, descriptions and prompts are sent.`;
@@ -111,7 +112,11 @@ async function main() {
   report.durationMs = Math.round(performance.now() - start);
   const readme = values['update-readme'];
   if (values.badge || readme) report.badge = badgeFor(report);
-  if (readme) report.readme = updateReadme(resolve(root, readme), report);
+  if (readme) {
+    const target = resolve(root, readme);
+    const useProject = dirname(root) === process.cwd() && dirname(readme) === '.' && !existsSync(target);
+    report.readme = updateReadme(useProject ? resolve(readme) : target, report);
+  }
   process.stdout.write(formatReport(report, root, values.format) + '\n');
   if (!report.ok) process.exitCode = 1;
 }

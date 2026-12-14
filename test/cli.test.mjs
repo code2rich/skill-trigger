@@ -153,6 +153,25 @@ test('terminal and Markdown reports show the scorecard and the same copyable bad
   assert.ok(md.stdout.trimEnd().endsWith('<sub>Benchmarked with [skill-trigger](https://github.com/fonecc/skill-trigger) \u{00b7} Mode: local \u{00b7} 4 cases</sub>'));
 });
 
+test('reproduces both README scorecards from the sample skills and prompts', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const args = ['test/fixtures/skills', '--strict'];
+  const terminal = run(root, ...args);
+  assert.equal(terminal.status, 0, terminal.stderr || terminal.stdout);
+  assert.match(terminal.stdout, /Skills: 3/);
+  assert.match(terminal.stdout, /Accuracy: 12\/12/);
+  const markdown = run(root, ...args, '--format', 'markdown', '--badge');
+  assert.equal(markdown.status, 0, markdown.stderr);
+  const [heading, ...card] = markdown.stdout.trimEnd().split('\n\n');
+  const generatedBadge = heading.replace(/^## skill-trigger /, '');
+  for (const file of ['README.md', 'README.zh-CN.md']) {
+    const [intro] = readFileSync(join(root, file), 'utf8').replaceAll('\r\n', '\n').split('\n## ', 1);
+    assert.match(intro, /^# skill-trigger \u{2014} .+\n/u);
+    assert.ok(intro.includes(generatedBadge), `${file} badge is out of date`);
+    assert.ok(intro.includes(card.join('\n\n')), `${file} scorecard is out of date`);
+  }
+});
+
 test('wraps long names without losing text or displacing metrics in an 80-column terminal', t => {
   const root = project(t);
   const name = 'notes-for-a-postgresql-upgrade-in-an-application-monorepo';
@@ -163,6 +182,24 @@ test('wraps long names without losing text or displacing metrics in an 80-column
   assert.ok(table.every(line => line.length <= 80));
   assert.match(table[2], /pass\s+\d+\s+\d+\s+A\s+-\s+-/);
   assert.equal(table.slice(2).map(line => line.split(/\s+/)[0]).join(''), name);
+});
+
+test('fits a full score summary in 80 columns and wraps slugs at word boundaries', t => {
+  const root = project(t);
+  const name = 'enterprise-api-contract-review';
+  addSkill(root, name, review);
+  const dir = join(root, 'skills', name);
+  mkdirSync(join(dir, 'references'));
+  writeFileSync(join(dir, 'references', 'guide.md'), 'x'.repeat(40000));
+  const cases = Array.from({ length: 12 }, () => ({ prompt: `/${name}`, expectedSkill: name }));
+  writeFileSync(join(root, 'cases.json'), JSON.stringify(cases));
+  const result = runWithEnv(root, { COLUMNS: '80', NO_COLOR: '1' }, '--eval', 'cases.json');
+  assert.equal(result.status, 0, result.stderr);
+  const [summary, table] = result.stdout.split('\n\n');
+  assert.match(summary, /Accuracy: 12\/12 \(100.0%\).*FPR: 0.0%/);
+  assert.match(summary, /References \(on demand\): 10000.*Cutoff:/);
+  assert.ok(`${summary}\n${table}`.split('\n').every(line => line.length <= 80));
+  assert.match(table, /enterprise-api-contract-\s+pass.*100\.0%\s+0\.0%\nreview$/);
 });
 
 test('updates only the marked README block and preserves CRLF, BOM and surrounding text', t => {
@@ -186,6 +223,31 @@ test('updates only the marked README block and preserves CRLF, BOM and surroundi
   assert.equal(readFileSync(readme, 'utf8'), expected);
 });
 
+test('updating a README from the project root prefers the scanned directory and falls back to its parent', t => {
+  const root = project(t);
+  addSkill(root, 'code-review', review);
+  const projectReadme = join(root, 'README.md');
+  const skillsReadme = join(root, 'skills', 'README.md');
+  const original = `# Project\n\n${startMarker}\n${endMarker}\n`;
+  const args = ['./skills', '--update-readme', 'README.md', '--format', 'json'];
+  writeFileSync(projectReadme, original);
+  const result = run(root, ...args);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).readme.status, 'updated');
+  assert.match(readFileSync(projectReadme, 'utf8'), /Benchmarked with/);
+
+  writeFileSync(projectReadme, original);
+  writeFileSync(skillsReadme, original);
+  assert.equal(run(root, ...args).status, 0);
+  assert.match(readFileSync(skillsReadme, 'utf8'), /Benchmarked with/);
+  assert.equal(readFileSync(projectReadme, 'utf8'), original);
+
+  writeFileSync(skillsReadme, '# No markers');
+  const unmarked = run(root, ...args);
+  assert.equal(JSON.parse(unmarked.stdout).readme.status, 'missing-anchors');
+  assert.equal(readFileSync(projectReadme, 'utf8'), original);
+});
+
 test('never edits an unmarked or ambiguous README and returns an actionable snippet in JSON', t => {
   const root = project(t);
   addSkill(root, 'code-review', review);
@@ -206,6 +268,26 @@ test('never edits an unmarked or ambiguous README and returns an actionable snip
   const result = run(root, ...args);
   assert.match(result.stdout, /README unchanged/);
   assert.ok(result.stdout.includes(startMarker) && result.stdout.includes(endMarker));
+});
+
+test('reads expectedSkills and counts a negative for one skill as a positive for another', t => {
+  const root = project(t);
+  addSkill(root, 'code-review', review);
+  addSkill(root, 'release-notes', 'Draft release notes when a new version ships. Not for code reviews.');
+  const cases = [
+    { id: 'review', skill: 'code-review', prompt: 'Review code changes.', shouldActivate: true, expectedSkills: ['code-review'] },
+    { id: 'other', skill: 'code-review', prompt: 'Draft release notes.', shouldActivate: false, expectedSkills: ['release-notes'] },
+    { id: 'quiet', skill: 'release-notes', prompt: 'Book a train.', shouldActivate: false, expectedSkills: [] },
+  ];
+  mkdirSync(join(root, 'evals'));
+  writeFileSync(join(root, 'evals', 'trigger-cases.json'), JSON.stringify(cases));
+  const result = run(root, '--strict', '--format', 'json');
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const { evaluation } = JSON.parse(result.stdout);
+  assert.deepEqual(evaluation.cases.map(c => [c.id, c.expectedSkill, c.type]), [
+    ['review', 'code-review', 'positive'], ['other', 'release-notes', 'positive'], ['quiet', 'NONE', 'negative'],
+  ]);
+  assert.deepEqual([evaluation.tp, evaluation.tn, evaluation.fp, evaluation.fn], [2, 1, 0, 0]);
 });
 
 test('custom cases expose static overlap and distinguish it from failed selections', t => {
@@ -454,13 +536,13 @@ test('LLM mode sends only the catalog and prompt once per distinct prompt', asyn
     const payload = JSON.parse(options.body);
     assert.match(payload.model, /^claude-haiku-/);
     assert.deepEqual(JSON.parse(payload.messages[0].content), { catalog, prompt: 'Draw' });
-    assert.doesNotMatch(options.body, /private|shouldTrigger|expectedSkill/);
+    assert.doesNotMatch(options.body, /private|shouldTrigger|shouldActivate|expectedSkill/);
     const text = JSON.stringify({ selectedSkill: 'a', confidence: 0.9, reason: 'Matches the drawing skill.' });
     return Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text }] });
   });
   const result = await evaluate(skills, [
     { id: 'a1', prompt: 'Draw', expectedSkill: 'a', type: 'positive' },
-    { id: 'a2', prompt: 'Draw', expectedSkill: 'a', type: 'positive' },
+    { id: 'a2', prompt: 'Draw', skill: 'b', shouldActivate: false, expectedSkills: ['a'] },
   ], { mode: 'llm', env: { ANTHROPIC_API_KEY: 'test' } });
   assert.equal(result.passed, 2);
   assert.equal(request.mock.callCount(), 1);

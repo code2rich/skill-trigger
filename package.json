@@ -1,9 +1,31 @@
 {
   "name": "skill-trigger",
   "version": "0.1.0",
-  "description": "Check SKILL.md files, estimate token usage and evaluate skill routing.",
+  "description": "Zero-dependency CLI to lint SKILL.md files, audit context token budgets, detect trigger collisions, and benchmark AI Agent Skill routing for Claude Code, Cursor, Codex, and Antigravity.",
   "author": "fonecc",
   "license": "MIT",
+  "homepage": "https://github.com/fonecc/skill-trigger#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fonecc/skill-trigger.git"
+  },
+  "bugs": {
+    "url": "https://github.com/fonecc/skill-trigger/issues"
+  },
+  "keywords": [
+    "agent-skills",
+    "skill-md",
+    "claude-code",
+    "cursor",
+    "codex",
+    "antigravity",
+    "ai-agents",
+    "skill-lint",
+    "skill-eval",
+    "trigger-testing",
+    "token-audit",
+    "cli"
+  ],
   "type": "module",
   "engines": {
     "node": ">=20.0.0"
@@ -11,7 +33,7 @@
   "bin": {
     "skill-trigger": "./bin/skill-trigger.mjs"
   },
-  "files": ["bin", "src"],
+  "files": ["bin/", "src/", "README.md", "LICENSE"],
   "scripts": {
     "test": "node --test"
   }

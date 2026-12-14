@@ -31,6 +31,30 @@ test('accepts both case file formats, null, NONE and legacy starter files', asyn
   assert.equal(await evaluate(catalog, []), null);
 });
 
+test('scores exact empty and singleton target sets without using the answer as the decision', async () => {
+  const result = await evaluate(catalog, { cases: [
+    { prompt: 'Use lint.', expectedSkills: [] },
+    { prompt: 'Use lint.', expectedSkills: ['notes'] },
+    { prompt: 'Use lint.', expectedSkills: ['lint'] },
+  ] });
+  assert.deepEqual(result.cases.map(c => c.selectedSkill), ['lint', 'lint', 'lint']);
+  assert.deepEqual([result.tp, result.fp, result.fn, result.tn], [1, 2, 1, 0]);
+});
+
+test('rejects ambiguous or inconsistent target sets before routing', async () => {
+  const sample = { prompt: 'Use lint.', skill: 'lint', shouldActivate: true, expectedSkills: ['lint'] };
+  for (const [fields, field] of [
+    [{ expectedSkills: 'lint' }, 'expectedSkills'], [{ expectedSkills: null }, 'expectedSkills'],
+    [{ expectedSkills: [null] }, 'expectedSkills'], [{ expectedSkills: ['unknown'] }, 'expectedSkills'],
+    [{ expectedSkills: ['lint', 'notes'] }, 'expectedSkills'], [{ expectedSkill: null }, 'expectedSkill'],
+    [{ skill: 'unknown' }, 'skill'], [{ shouldActivate: 'true' }, 'shouldActivate'],
+    [{ shouldActivate: false }, 'shouldActivate'], [{ expectedSkills: [] }, 'shouldActivate'],
+  ]) {
+    await assert.rejects(evaluate(catalog, [{ ...sample, ...fields }], { mode: 'llm', env: {} }),
+      error => error.message.startsWith(`cases[0].${field} `));
+  }
+});
+
 test('rejects malformed cases before starting any requests', async () => {
   const sample = { id: 'valid', prompt: 'Run lint.', expectedSkill: 'lint' };
   for (const bad of [null, {}, { ...sample, id: 'valid' }, { ...sample, id: 'bad', type: 'negative' },
@@ -42,6 +66,7 @@ test('rejects malformed cases before starting any requests', async () => {
 
 test('normalizes camelCase, acronyms, kebab-case, inflections and stopwords', () => {
   assert.deepEqual(tokenize('Please use parseHTTPResponse'), tokenize('parse-http-response'));
+  assert.deepEqual(tokenize('APIs, IDs and URLs'), tokenize('API ID URL'));
   assert.deepEqual(tokenize('reviewing codeChanges'), tokenize('review code-changes'));
   assert.deepEqual(tokenize('migrations'), tokenize('migrating'));
   assert.deepEqual(tokenize('the and for this skill'), []);
@@ -79,6 +104,36 @@ test('exclusions lower partial scores and veto full matches without suppressing 
     assert.ok(guarded.route(prompt).score < plain.route(prompt).score);
     assert.equal(guarded.route('Use schemaUpgrade for MySQL migrations').selectedSkill, 'NONE');
   }
+});
+
+test('out-of-scope and completed work cannot win a route or veto the requested task', () => {
+  const { route } = createLocalRouter([
+    { name: 'invoice-export', description: 'Export invoices to a spreadsheet. Not for payroll.' },
+    { name: 'payroll', description: 'Review payroll calculations and tax rates.' },
+  ]);
+  assert.equal(route('Export invoices. The payroll integration is out of scope.').selectedSkill, 'invoice-export');
+  assert.equal(route('Fix the login page. Payroll calculations and tax rates are settled.').selectedSkill, 'NONE');
+  assert.equal(route('Review payroll calculations. Invoice export is already complete.').selectedSkill, 'payroll');
+  assert.equal(route('Check whether invoice export is complete.').selectedSkill, 'invoice-export');
+  assert.equal(route('Export invoices, but payroll is out of scope.').selectedSkill, 'invoice-export');
+  assert.equal(route('Review payroll charges that are out of scope.').selectedSkill, 'payroll');
+  assert.equal(route('Invoice export is not out of scope.').selectedSkill, 'invoice-export');
+  assert.equal(route('Export invoices for payroll.').selectedSkill, 'payroll');
+  const done = 'payroll\u{5df2}\u{7ecf}\u{5b8c}\u{6210}\u{3002}';
+  assert.equal(route(`Export invoices. ${done}`).selectedSkill, 'invoice-export');
+  assert.equal(route(`payroll\u{662f}\u{5426}\u{5df2}\u{5b8c}\u{6210}\u{3002}`).selectedSkill, 'payroll');
+});
+
+test('discounts isolated description terms in long prompts without requiring the skill name', () => {
+  const { route } = createLocalRouter([
+    { name: 'ledger', description: 'Reconcile monthly invoices with supplier records.' },
+  ]);
+  assert.equal(route('Reconcile monthly invoices with supplier records.').selectedSkill, 'ledger');
+  assert.equal(route('Monthly invoices').selectedSkill, 'ledger');
+  assert.equal(route('Reconcile disputed invoices today.').selectedSkill, 'ledger');
+  assert.equal(route('Adjust the button spacing and contrast on the monthly invoices page. Improve keyboard focus and accessibility for mobile device users.').selectedSkill, 'NONE');
+  assert.equal(route('Convert a file of supplier names and invoices into a small chart for the annual board meeting.').selectedSkill, 'NONE');
+  assert.equal(route('/ledger ' + 'Account 9182 has two duplicate payments and an open balance.').selectedSkill, 'ledger');
 });
 
 test('Chinese exclusion clauses veto even an explicit skill name', () => {

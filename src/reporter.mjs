@@ -81,10 +81,11 @@ function wrapName(name, width) {
   let part = '', used = 0;
   for (const char of name) {
     const size = displayWidth(char);
-    if (used + size > width) {
-      lines.push(part);
-      part = '';
-      used = 0;
+    while (used + size > width) {
+      const split = part.lastIndexOf('-') + 1 || part.length;
+      lines.push(part.slice(0, split));
+      part = part.slice(split);
+      used = displayWidth(part);
     }
     part += char;
     used += size;
@@ -92,9 +93,26 @@ function wrapName(name, width) {
   return [...lines, part];
 }
 
-function terminalTable(rows, paint) {
+function summaryLine(parts, available, gap = '  |  ') {
+  const width = text => displayWidth(stripVTControlCharacters(text));
+  const full = parts.join(gap);
+  if (width(full) <= available) return full;
+  const compact = gap.trim() ? ' | ' : ' ';
+  const lines = [];
+  let line = parts[0];
+  for (const item of parts.slice(1)) {
+    const next = line + compact + item;
+    if (width(next) <= available) line = next;
+    else {
+      lines.push(line);
+      line = item;
+    }
+  }
+  return [...lines, line].join('\n');
+}
+
+function terminalTable(rows, paint, available) {
   const widths = columns.map((header, i) => rows.reduce((w, row) => Math.max(w, displayWidth(row[i])), header.length));
-  const available = process.stdout.columns || Number(process.env.COLUMNS) || Infinity;
   const otherColumns = widths.slice(1).reduce((sum, width) => sum + width, 0);
   const compact = available < otherColumns + widths[0] + 3 * (columns.length - 1);
   const gap = compact ? '  ' : ' | ';
@@ -123,14 +141,17 @@ function terminal(report, root) {
   const paint = (code, text) => color ? `\x1b[${code}m${text}\x1b[0m` : text;
   const { skills, grade, score, evaluation, totalAlwaysOnTokens, totalEstimatedTokens, readme } = report;
   const result = paint(statusColors[grade], `${score}/100 (${grade})`);
-  const lines = [[paint('1;36', 'skill-trigger'), `Skills: ${skills.length}`, `Score: ${result}`,
-    `Mode: ${oneLine(report.mode)}`, `${report.durationMs} ms`].join('  |  ')];
-  if (evaluation) lines.push(metrics(evaluation).join('  '));
+  const available = process.stdout.columns || Number(process.env.COLUMNS) || Infinity;
+  const lines = [summaryLine([paint('1;36', 'skill-trigger'), `Skills: ${skills.length}`, `Score: ${result}`,
+    `Mode: ${oneLine(report.mode)}`, `${report.durationMs} ms`], available)];
+  if (evaluation) lines.push(summaryLine(metrics(evaluation), available, '  '));
   else lines.push(report.hint);
   const references = skills.reduce((sum, s) => sum + s.referenceTokens, 0);
-  const budget = `Always-on: ${totalAlwaysOnTokens}  |  Body: ${totalEstimatedTokens - totalAlwaysOnTokens}  |  References (on demand): ${references}`;
-  lines.push(budget + (evaluation?.mode === 'local' ? `  |  Cutoff: ${evaluation.threshold.toFixed(3)}` : ''));
-  if (skills.length) lines.push('', ...terminalTable(skillRows(report), paint));
+  const budget = [`Always-on: ${totalAlwaysOnTokens}`, `Body: ${totalEstimatedTokens - totalAlwaysOnTokens}`,
+    `References (on demand): ${references}`];
+  if (evaluation?.mode === 'local') budget.push(`Cutoff: ${evaluation.threshold.toFixed(3)}`);
+  lines.push(summaryLine(budget, available));
+  if (skills.length) lines.push('', ...terminalTable(skillRows(report), paint, available));
 
   const issues = diagnostics(report, root);
   const collisions = evaluation?.collisions ?? [];
