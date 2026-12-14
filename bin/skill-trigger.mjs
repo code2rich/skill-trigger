@@ -15,6 +15,8 @@ Usage:
   skill-trigger check [dir] [options]  Validate skills, estimate tokens and evaluate routing
   skill-trigger init [dir] [options]   Create two positive and two negative cases per skill
 
+Without a global install: npx @fonecc/skill-trigger ./skills
+
 Options:
   --eval <path>                     Evaluation file (default: evals/trigger-cases.json)
   --force                           Overwrite an existing case file with init

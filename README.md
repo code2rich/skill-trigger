@@ -19,11 +19,13 @@ skill-trigger is a zero-dependency Node.js CLI that validates SKILL.md files aga
 Node.js 20+. Only the optional OpenAI command needs `OPENAI_API_KEY`.
 
 ```sh
-npx skill-trigger ./skills
-npx skill-trigger init ./skills
-npx skill-trigger ./skills --mode llm --provider openai
-npx skill-trigger ./skills --update-readme README.md
+npx @fonecc/skill-trigger ./skills
+npx @fonecc/skill-trigger init ./skills
+npx @fonecc/skill-trigger ./skills --mode llm --provider openai
+npx @fonecc/skill-trigger ./skills --update-readme README.md
 ```
+
+Prefer a global install? Run `npm install -g @fonecc/skill-trigger`, then `skill-trigger ./skills`.
 
 `init` writes two positive and two negative prompts per skill to `skills/evals/trigger-cases.json`. Replace the templates with real requests, then rerun the first command. Only `init --force` overwrites cases.
 
@@ -92,11 +94,11 @@ The worse grade wins. On-demand `references/` do not count. **Score** = 30% clea
 
 ### How do I test whether my SKILL.md actually triggers in Claude Code or Cursor?
 
-Run `npx skill-trigger init ./skills`, add prompts that should and shouldn't trigger the skill to `skills/evals/trigger-cases.json`, then run `npx skill-trigger ./skills`. To verify actual activation, replay the same prompts in Claude Code or Cursor and check which skill loads.
+Run `npx @fonecc/skill-trigger init ./skills`, add prompts that should and shouldn't trigger the skill to `skills/evals/trigger-cases.json`, then run `npx @fonecc/skill-trigger ./skills`. To verify actual activation, replay the same prompts in Claude Code or Cursor and check which skill loads.
 
 ### How do I detect trigger collisions between multiple agent skills?
 
-Scan all skills together with `npx skill-trigger ./skills`. Overlap warnings flag similar descriptions even without test cases. For failed cases, the collision matrix shows the expected and selected skills side by side.
+Scan all skills together with `npx @fonecc/skill-trigger ./skills`. Overlap warnings flag similar descriptions even without test cases. For failed cases, the collision matrix shows the expected and selected skills side by side.
 
 ### Does skill-trigger require an LLM API key?
 
@@ -109,7 +111,7 @@ Add this step to a PR job after checkout:
 ```yaml
 - name: Check skill triggers
   env: { npm_config_yes: 'true' }
-  run: npx skill-trigger ./skills --strict
+  run: npx @fonecc/skill-trigger ./skills --strict
 ```
 
 Or save this workflow as `.github/workflows/skills.yml`:
@@ -119,7 +121,7 @@ on: pull_request
 jobs:
   skills:
     runs-on: ubuntu-latest
-    steps: [{ uses: actions/checkout@v4 }, { run: npx skill-trigger ./skills --strict }]
+    steps: [{ uses: actions/checkout@v4 }, { run: npx @fonecc/skill-trigger ./skills --strict }]
 ```
 
-[MIT](./LICENSE) · `npm test` · `npx skill-trigger --help`
+[MIT](./LICENSE) · `npm test` · `npx @fonecc/skill-trigger --help`

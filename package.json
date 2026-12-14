@@ -1,6 +1,10 @@
 {
-  "name": "skill-trigger",
+  "name": "@fonecc/skill-trigger",
   "version": "0.1.0",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "description": "Zero-dependency CLI to lint SKILL.md files, audit context token budgets, detect trigger collisions, and benchmark AI Agent Skill routing for Claude Code, Cursor, Codex, and Antigravity.",
   "author": "fonecc",
   "license": "MIT",

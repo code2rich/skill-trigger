@@ -37,6 +37,22 @@ const endMarker = '<!-- skill-trigger:end -->';
 const badge = '[![skill-trigger](https://img.shields.io/badge/skill--trigger-100%25%20%7C%20A%2B-2ea44f)](https://github.com/fonecc/skill-trigger)';
 const review = 'Review code changes when a pull request needs feedback on tests or error handling. Not for release notes.';
 
+test('keeps the short executable and uses the public scoped package for npx', t => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.name, '@fonecc/skill-trigger');
+  assert.deepEqual(pkg.bin, { 'skill-trigger': './bin/skill-trigger.mjs' });
+  assert.equal(pkg.publishConfig.access, 'public');
+  const root = project(t);
+  assert.ok(run(root, '--help').stdout.includes(`npx ${pkg.name} ./skills`));
+  assert.ok(run(root).stdout.includes(`npx ${pkg.name} init`));
+  for (const file of ['README.md', 'README.zh-CN.md']) {
+    const text = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    assert.ok(text.includes(`npm install -g ${pkg.name}`), file);
+    assert.ok(text.includes(`npx ${pkg.name} ./skills --strict`), file);
+    assert.doesNotMatch(text, /\bnpx\s+skill-trigger\b/, file);
+  }
+});
+
 test('prints English help, version and option errors', t => {
   const root = project(t);
   const help = run(root, '--help');

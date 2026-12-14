@@ -19,11 +19,13 @@ skill-trigger 是一款零依赖的 Node.js 命令行工具，按 Agent Skills �
 需要 Node.js 20 或更高版本。只有可选的 OpenAI 命令需要 `OPENAI_API_KEY`。
 
 ```sh
-npx skill-trigger ./skills
-npx skill-trigger init ./skills
-npx skill-trigger ./skills --mode llm --provider openai
-npx skill-trigger ./skills --update-readme README.md
+npx @fonecc/skill-trigger ./skills
+npx @fonecc/skill-trigger init ./skills
+npx @fonecc/skill-trigger ./skills --mode llm --provider openai
+npx @fonecc/skill-trigger ./skills --update-readme README.md
 ```
+
+如需全局安装，运行 `npm install -g @fonecc/skill-trigger`，然后直接执行 `skill-trigger ./skills`。
 
 `init` 为每个 Skill 生成两条正样本和两条负样本，写入 `skills/evals/trigger-cases.json`。把模板换成真实请求，再运行第一条命令。只有 `init --force` 会覆盖已有用例。
 
@@ -92,11 +94,11 @@ npx skill-trigger ./skills --update-readme README.md
 
 ### 如何测试我的 SKILL.md 在 Claude Code 或 Cursor 中是否真的会触发？
 
-运行 `npx skill-trigger init ./skills`，在 `skills/evals/trigger-cases.json` 中填入应触发和不应触发的请求，再运行 `npx skill-trigger ./skills`。要确认客户端的实际行为，请在 Claude Code 或 Cursor 中输入同一组请求，查看加载了哪个 Skill。
+运行 `npx @fonecc/skill-trigger init ./skills`，在 `skills/evals/trigger-cases.json` 中填入应触发和不应触发的请求，再运行 `npx @fonecc/skill-trigger ./skills`。要确认客户端的实际行为，请在 Claude Code 或 Cursor 中输入同一组请求，查看加载了哪个 Skill。
 
 ### 如何检测多个 Agent Skill 之间的触发冲突？
 
-用 `npx skill-trigger ./skills` 一起扫描所有 Skill。即使没有用例，工具也会标出描述相似的 Skill。若有用例未通过，撞车矩阵会并排列出期望和实际选中的 Skill。
+用 `npx @fonecc/skill-trigger ./skills` 一起扫描所有 Skill。即使没有用例，工具也会标出描述相似的 Skill。若有用例未通过，撞车矩阵会并排列出期望和实际选中的 Skill。
 
 ### skill-trigger 需要 LLM API Key 吗？
 
@@ -109,7 +111,7 @@ npx skill-trigger ./skills --update-readme README.md
 ```yaml
 - name: Check skill triggers
   env: { npm_config_yes: 'true' }
-  run: npx skill-trigger ./skills --strict
+  run: npx @fonecc/skill-trigger ./skills --strict
 ```
 
 也可将以下完整工作流保存为 `.github/workflows/skills.yml`：
@@ -119,7 +121,7 @@ on: pull_request
 jobs:
   skills:
     runs-on: ubuntu-latest
-    steps: [{ uses: actions/checkout@v4 }, { run: npx skill-trigger ./skills --strict }]
+    steps: [{ uses: actions/checkout@v4 }, { run: npx @fonecc/skill-trigger ./skills --strict }]
 ```
 
-[MIT 许可证](./LICENSE) · `npm test` · `npx skill-trigger --help`
+[MIT 许可证](./LICENSE) · `npm test` · `npx @fonecc/skill-trigger --help`

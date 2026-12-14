@@ -20,6 +20,6 @@ export async function check(discovered, cases, options = {}) {
     mode, strict, minAccuracy,
     ...scoreProject(skills, evaluation),
     skills, totalEstimatedTokens, totalAlwaysOnTokens, overlaps, evaluation,
-    ...(!evaluation && { hint: 'No trigger cases. Run "skill-trigger init" to create a starter suite.' }),
+    ...(!evaluation && { hint: 'No trigger cases. Run "skill-trigger init" or "npx @fonecc/skill-trigger init".' }),
   };
 }
