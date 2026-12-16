@@ -1,0 +1,98 @@
+[
+  {
+    "prompt": "Turn these notes into a PowerPoint investor deck.",
+    "expectedSkill": "pptx"
+  },
+  {
+    "prompt": "Build an editable Excel workbook with monthly totals.",
+    "expectedSkill": "xlsx"
+  },
+  {
+    "prompt": "Extract the tables from this scanned PDF.",
+    "expectedSkill": "pdf"
+  },
+  {
+    "prompt": "Revise this Word document and preserve tracked changes.",
+    "expectedSkill": "docx"
+  },
+  {
+    "prompt": "Create a reusable agent skill and test its trigger descriptions.",
+    "expectedSkill": "skill-creator"
+  },
+  {
+    "prompt": "Build an MCP server that offers a weather lookup tool.",
+    "expectedSkill": "mcp-builder"
+  },
+  {
+    "prompt": "Make a looping animated GIF for Slack.",
+    "expectedSkill": "slack-gif-creator"
+  },
+  {
+    "prompt": "Test the checkout flow in my local web app with Playwright.",
+    "expectedSkill": "webapp-testing"
+  },
+  {
+    "prompt": "请从这份 PDF 提取表格并保留列名。",
+    "expectedSkill": "pdf"
+  },
+  {
+    "prompt": "I have a PDF as source material; deliver an editable PowerPoint slide deck.",
+    "expectedSkill": "pptx"
+  },
+  {
+    "prompt": "The PowerPoint already exists. Please extract tables from the attached PDF.",
+    "expectedSkill": "pdf"
+  },
+  {
+    "prompt": "The spreadsheet is already done. Produce a polished Word proposal.",
+    "expectedSkill": "docx"
+  },
+  {
+    "prompt": "Check the weather in Tokyo tomorrow.",
+    "expectedSkill": null
+  },
+  {
+    "prompt": "Find a vegan dinner recipe for four.",
+    "expectedSkill": null
+  },
+  {
+    "prompt": "What is the capital of Chile?",
+    "expectedSkill": null
+  },
+  {
+    "prompt": "What is the difference between Word and PowerPoint? No file needed.",
+    "expectedSkill": null
+  },
+  {
+    "prompt": "Explain what the acronym PDF stands for.",
+    "expectedSkill": null
+  },
+  {
+    "prompt": "OpenAI SDK only: show a minimal Python chat completion.",
+    "expectedSkill": null
+  },
+  {
+    "prompt": "Translate this one Spanish sentence into English.",
+    "expectedSkill": null
+  },
+  {
+    "prompt": "How many grams are in an ounce?",
+    "expectedSkill": null
+  },
+  {
+    "prompt": "What does the letter X mean in algebra?",
+    "expectedSkill": null
+  },
+  {
+    "prompt": "Is Tokyo in the same time zone as Seoul?",
+    "expectedSkill": null
+  },
+  {
+    "prompt": "Recommend three movies about sailing.",
+    "expectedSkill": null
+  },
+  {
+    "prompt": "What is the history of animated GIFs?",
+    "expectedSkill": null
+  }
+]
