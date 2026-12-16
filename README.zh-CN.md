@@ -75,7 +75,7 @@ npx @fonecc/skill-trigger ./skills --update-readme README.md
 | `name-format` | 与父目录同名，1–64 个小写英文字母或数字，词间可用单个连字符。 |
 | `description-length` | 1–1,024 个字符，1–59 个字符时警告。 |
 | `description-trigger-clarity` | 任务或触发条件不清晰时警告。 |
-| `description-negative-boundary` | 多 Skill 项目未说明排除场景时警告。 |
+| `description-negative-boundary` | 汇总未检测到显式排除措辞的 Skill；不阻断严格模式。 |
 | `broken-relative-links` | 相对链接和图片的目标必须存在。 |
 | `body-length` | 正文达到 500 行时提示拆分。 |
 | `duplicate-name` | Skill 名称不得重复。 |
@@ -90,7 +90,7 @@ npx @fonecc/skill-trigger ./skills --update-readme README.md
 
 JSON 报告不再包含项目级 `score` 和 `grade`；预算等级见 `skills[].grade`，路由指标见 `evaluation`。
 
-**退出码：** `0` 通过 · `1` 规范错误 · `2` 用法、配置或运行时错误。启用 `--strict` 后，出现警告、未发现 Skill 或准确率低于 `--min-accuracy`（默认 85%）时也返回 `1`。没有用例时不检查准确率。
+**退出码：** `0` 通过 · `1` 规范错误 · `2` 用法、配置或运行时错误。启用 `--strict` 后，出现警告（排除措辞提示除外）、未发现 Skill 或准确率低于 `--min-accuracy`（默认 85%）时也返回 `1`。没有用例时不检查准确率。
 
 ## 常见问题
 

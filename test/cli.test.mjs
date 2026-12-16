@@ -357,6 +357,18 @@ test('reports overlap, unevaluated routing and init hint without an evaluation f
   assert.equal(run(root, '--strict').status, 1);
 });
 
+test('summarizes missing boundary wording without blocking strict mode', t => {
+  const root = project(t);
+  addSkill(root, 'review', review);
+  addSkill(root, 'menu', 'Draft a weekly meal menu when families request seasonal recipes.');
+  const terminal = run(root, '--strict');
+  assert.equal(terminal.status, 0, terminal.stdout);
+  assert.match(terminal.stdout, /Advisory: no explicit exclusion wording detected in 1\/2/);
+  assert.doesNotMatch(terminal.stdout, /\[description-negative-boundary\]/);
+  const json = JSON.parse(run(root, '--strict', '--format', 'json').stdout);
+  assert.ok(json.skills.find(s => s.name === 'menu').warnings.some(f => f.ruleId === 'description-negative-boundary'));
+});
+
 test('strict mode fails on lint warnings even without cases, not on a clean untested skill', t => {
   const root = project(t);
   addSkill(root, 'review', 'Review changes when a pull request needs feedback.');

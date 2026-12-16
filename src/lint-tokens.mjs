@@ -107,6 +107,9 @@ function linkExists(dir, href) {
   }
 }
 
+export const boundaryAdvisory = 'description-negative-boundary';
+export const isBoundaryAdvisory = finding => finding.ruleId === boundaryAdvisory;
+
 export function lintSkill(skill, { multiSkill = false, duplicate = false } = {}) {
   const findings = [];
   function report(ruleId, severity, message, line) {
@@ -150,7 +153,7 @@ export function lintSkill(skill, { multiSkill = false, duplicate = false } = {})
       report('description-trigger-clarity', 'warn', 'Describe the task and when to trigger it. Try "Use when the user asks to ...".', descriptionLine);
     }
     if (multiSkill && !boundary.test(text) && !conditionalSkip.test(text)) {
-      report('description-negative-boundary', 'warn', 'No explicit exclusion wording detected in the description. Consider clarifying where skills overlap.', descriptionLine);
+      report(boundaryAdvisory, 'warn', 'No explicit exclusion wording detected in the description. Consider clarifying where skills overlap.', descriptionLine);
     }
   }
 

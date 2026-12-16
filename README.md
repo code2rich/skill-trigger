@@ -75,7 +75,7 @@ Each prompt selects one skill or none. Use a JSON array or wrap it in `{"cases":
 | `name-format` | Match the parent folder. Use 1-64 lowercase ASCII letters or digits with single hyphens. |
 | `description-length` | 1–1,024 characters. Warn below 60. |
 | `description-trigger-clarity` | Warn if the task or trigger is unclear. |
-| `description-negative-boundary` | Warn when no explicit exclusion wording is detected in a multi-skill collection. |
+| `description-negative-boundary` | Summary advisory when no explicit exclusion wording is detected; does not fail strict mode. |
 | `broken-relative-links` | Local links and images must resolve. |
 | `body-length` | Warn at 500 lines or more. |
 | `duplicate-name` | Each skill name must be unique. |
@@ -90,7 +90,7 @@ The worse grade wins. On-demand `references/` do not count. Lint, budget estimat
 
 JSON reports no longer have a project-level `score` or `grade`; use `skills[].grade` for the estimated budget and `evaluation` for routing metrics.
 
-**Exit codes:** `0` pass · `1` lint errors · `2` usage, configuration or runtime errors. `--strict` also returns `1` for warnings, no skills or accuracy below `--min-accuracy` (default 85%). No cases means no accuracy gate.
+**Exit codes:** `0` pass · `1` lint errors · `2` usage, configuration or runtime errors. `--strict` also returns `1` for warnings (except the exclusion-wording advisory), no skills or accuracy below `--min-accuracy` (default 85%). No cases means no accuracy gate.
 
 ## FAQ
 

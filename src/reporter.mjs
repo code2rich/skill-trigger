@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { relative } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
+import { gradeTokens, isBoundaryAdvisory } from './lint-tokens.mjs';
 
 const repository = 'https://github.com/fonecc/skill-trigger';
 const columns = ['Skill', 'Lint', 'Est. Always-On', 'Est. Body', 'Budget Grade', 'Recall', 'FPR'];
@@ -24,7 +25,7 @@ function skillRows({ skills, evaluation }) {
   const stats = new Map(evaluation?.perSkill.map(row => [row.name, row]));
   return skills.map(skill => {
     const row = stats.get(skill.name);
-    const lint = skill.errors.length ? 'error' : skill.warnings.length ? 'warn' : 'pass';
+    const lint = skill.errors.length ? 'error' : skill.warnings.some(f => !isBoundaryAdvisory(f)) ? 'warn' : 'pass';
     return [oneLine(skill.name), lint, String(skill.alwaysOnTokens), String(skill.bodyTokens), skill.grade,
       row ? percent(row.recall) : '-', row ? percent(row.fpr) : '-'];
   });
@@ -39,16 +40,22 @@ function metrics(evaluation) {
 function diagnostics(report, root) {
   const issues = [];
   if (!report.skills.length) issues.push('No SKILL.md files found. Check the scan directory.');
+  let boundaryCount = 0;
   for (const skill of report.skills) {
+    boundaryCount += Number(skill.warnings.some(isBoundaryAdvisory));
     const path = relative(root, skill.filePath);
-    for (const { ruleId, severity, line, message } of [...skill.errors, ...skill.warnings]) {
+    for (const { ruleId, severity, line, message } of [...skill.errors, ...skill.warnings.filter(f => !isBoundaryAdvisory(f))]) {
       const location = line ? `${path}:${line}` : path;
       issues.push(`${severity === 'error' ? 'Error' : 'Warning'}: ${location} [${ruleId}] ${message}`);
     }
     if (skill.grade === 'D') {
-      issues.push(`${path}: Budget D (estimated). Shorten the description or move body details to references/.`);
+      const tips = [];
+      if (gradeTokens(skill.alwaysOnTokens, 0) === 'D') tips.push('always-on: shorten the description');
+      if (gradeTokens(0, skill.bodyTokens) === 'D') tips.push('body: move details to references/');
+      issues.push(`${path}: Budget D (estimated). ${tips.join('; ')}.`);
     }
   }
+  if (boundaryCount) issues.push(`Advisory: no explicit exclusion wording detected in ${boundaryCount}/${report.skills.length} skill descriptions. Review where overlap or routing failures are observed.`);
   for (const { skills: [a, b], similarity } of report.overlaps) {
     issues.push(`Description overlap warning: ${a} and ${b} (${percent(similarity)} Jaccard). Give each skill a distinct trigger and exclude the other's task.`);
   }

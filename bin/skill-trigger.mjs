@@ -30,7 +30,7 @@ Options:
   --format terminal|markdown|json    Terminal report (default), Markdown scorecard or JSON
   --badge                           Include a copyable Markdown badge
   --update-readme <file>            Update the marked badge and scorecard block
-  --strict                          Fail on warnings, no skills or accuracy below the minimum
+  --strict                          Fail on non-advisory warnings, no skills or low accuracy
   --min-accuracy <0-100>            Minimum accuracy in strict mode (default: 85)
   -h, --help                        Show this help
   -v, --version                     Print the version
