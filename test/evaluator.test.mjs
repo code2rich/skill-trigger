@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { evaluate, scoreProject } from '../src/evaluator.mjs';
+import { evaluate } from '../src/evaluator.mjs';
 import { normalizeCases } from '../src/evals.mjs';
 import { createLocalRouter, descriptionOverlaps, tokenize } from '../src/router-local.mjs';
 import { createLLMRouter } from '../src/router-llm.mjs';
@@ -194,20 +194,19 @@ test('counts a wrong winner as both a false positive and a miss, not two failed 
   ]);
 });
 
-test('scores projects with and without evaluations and handles zero denominators', async () => {
+test('handles zero denominators in routing metrics', async () => {
   const miss = await evaluate(catalog, [{ prompt: 'Fly a kite', expectedSkill: 'notes' }]);
   assert.deepEqual([miss.precision, miss.recall, miss.f1, miss.fpr], [0, 0, 0, 0]);
-  const clean = [{ grade: 'A', errors: [] }];
-  assert.deepEqual(scoreProject(clean, { f1: 0.9 }), { score: 95, grade: 'A+' });
-  assert.deepEqual(scoreProject(clean, { f1: 0.8 }), { score: 90, grade: 'A' });
-  assert.deepEqual(scoreProject(clean, { f1: 0.6 }), { score: 80, grade: 'B' });
-  assert.deepEqual(scoreProject(clean, { f1: 0.4 }), { score: 70, grade: 'C' });
-  assert.deepEqual(scoreProject(clean, miss), { score: 50, grade: 'F' });
-  assert.deepEqual(scoreProject(clean, null), { score: 100, grade: 'A+' });
-  assert.equal(scoreProject([...clean, { grade: 'C', errors: [] }], null).score, 90);
-  assert.equal(scoreProject([{ grade: 'A', errors: [{}] }], { f1: 1 }).score, 70);
-  assert.equal(scoreProject([{ grade: 'B', errors: [{}] }], null).score, 30);
-  assert.equal(scoreProject([], null).score, 0);
+});
+
+test('conditional skip prose is not a positive keyword or a mention-based veto', () => {
+  const router = createLocalRouter([{
+    name: 'claude-api',
+    description: 'Reference for Claude API integration. SKIP only when another provider is being worked on (overrides all triggers): OpenAI/GPT/Gemini.',
+  }]);
+  assert.equal(router.route('Build with OpenAI GPT').selectedSkill, 'NONE');
+  assert.equal(router.route('Build with Claude API').selectedSkill, 'claude-api');
+  assert.equal(router.route('Build with Claude API and compare with OpenAI GPT').selectedSkill, 'claude-api');
 });
 
 test('OpenAI uses the configured base URL, default model and only the public catalog', async () => {

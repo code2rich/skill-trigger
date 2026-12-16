@@ -1,4 +1,4 @@
-import { evaluate, routingCatalog, scoreProject } from './evaluator.mjs';
+import { evaluate, routingCatalog } from './evaluator.mjs';
 import { lintSkills } from './lint-tokens.mjs';
 import { llmSettings } from './router-llm.mjs';
 import { descriptionOverlaps } from './router-local.mjs';
@@ -18,7 +18,6 @@ export async function check(discovered, cases, options = {}) {
   return {
     ok: !errors && !(strict && (warnings || belowMinimum)),
     mode, strict, minAccuracy,
-    ...scoreProject(skills, evaluation),
     skills, totalEstimatedTokens, totalAlwaysOnTokens, overlaps, evaluation,
     ...(!evaluation && { hint: 'No trigger cases. Run "skill-trigger init" or "npx @fonecc/skill-trigger init".' }),
   };

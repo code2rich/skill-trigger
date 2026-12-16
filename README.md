@@ -2,11 +2,11 @@
 
 skill-trigger is a zero-dependency Node.js CLI that validates SKILL.md files against the Agent Skills specification, estimates progressive-disclosure token budgets, detects multi-skill trigger collisions, and benchmarks routing accuracy for Claude Code, Cursor, Codex, and Antigravity.
 
-[![skill-trigger](https://img.shields.io/badge/skill--trigger-100%25%20%7C%20A%2B-2ea44f)](https://github.com/fonecc/skill-trigger) · [Sample skills](./test/fixtures/skills) · [12 test prompts](./test/fixtures/skills/evals/trigger-cases.json) · [Simplified Chinese](./README.zh-CN.md)
+[![skill-trigger](https://img.shields.io/badge/skill--trigger-Local%20routing%3A%20100%25-0969da)](https://github.com/fonecc/skill-trigger) · [Sample skills](./test/fixtures/skills) · [12 test prompts](./test/fixtures/skills/evals/trigger-cases.json) · [Simplified Chinese](./README.zh-CN.md)
 
-**Score: 100/100 (A+)** · Accuracy: 12/12 (100.0%) · Precision: 100.0% · Recall: 100.0% · F1: 100.0% · FPR: 0.0%
+**Local routing** · Accuracy: 12/12 (100.0%) · Precision: 100.0% · Recall: 100.0% · F1: 100.0% · FPR: 0.0%
 
-| Skill | Lint | Always-On Tok | Body Tok | Grade | Recall | FPR |
+| Skill | Lint | Est. Always-On | Est. Body | Budget Grade | Recall | FPR |
 | --- | --- | ---: | ---: | :---: | ---: | ---: |
 | code-review | pass | 42 | 56 | A | 100.0% | 0.0% |
 | release-notes | pass | 39 | 53 | A | 100.0% | 0.0% |
@@ -73,11 +73,11 @@ Each prompt selects one skill or none. Use a JSON array or wrap it in `{"cases":
 | --- | --- |
 | `frontmatter-valid` | Valid frontmatter with nonempty `name` and `description`. Quote values containing `: `. |
 | `name-format` | Match the parent folder. Use 1-64 lowercase ASCII letters or digits with single hyphens. |
-| `description-length` | 30-1,024 characters. Warn at 30-59. |
+| `description-length` | 1–1,024 characters. Warn below 60. |
 | `description-trigger-clarity` | Warn if the task or trigger is unclear. |
-| `description-negative-boundary` | Warn if a skill in a collection lacks exclusions. |
+| `description-negative-boundary` | Warn when no explicit exclusion wording is detected in a multi-skill collection. |
 | `broken-relative-links` | Local links and images must resolve. |
-| `body-length` | Warn above 400 lines. Error above 600. |
+| `body-length` | Warn at 500 lines or more. |
 | `duplicate-name` | Each skill name must be unique. |
 
 | Token grade | A | B | C | D |
@@ -86,7 +86,9 @@ Each prompt selects one skill or none. Use a JSON array or wrap it in `{"cases":
 | Body: loaded on trigger | ≤2,500 | ≤4,500 | ≤7,000 | >7,000 |
 | Efficiency | 100% | 75% | 50% | 25% |
 
-The worse grade wins. On-demand `references/` do not count. **Score** = 30% clean lint + 20% mean efficiency + 50% F1. Without cases: 60% lint + 40% efficiency. Grades: A+ ≥95, A ≥90, B ≥80, C ≥70, F below 70.
+The worse grade wins. On-demand `references/` do not count. Lint, budget estimates, and routing metrics are reported separately. Routing is not evaluated without cases. Local and LLM router metrics do not measure native Skill activation.
+
+JSON reports no longer have a project-level `score` or `grade`; use `skills[].grade` for the estimated budget and `evaluation` for routing metrics.
 
 **Exit codes:** `0` pass · `1` lint errors · `2` usage, configuration or runtime errors. `--strict` also returns `1` for warnings, no skills or accuracy below `--min-accuracy` (default 85%). No cases means no accuracy gate.
 
@@ -111,7 +113,7 @@ Add this step to a PR job after checkout:
 ```yaml
 - name: Check skill triggers
   env: { npm_config_yes: 'true' }
-  run: npx @fonecc/skill-trigger ./skills --strict
+  run: npx @fonecc/skill-trigger ./skills
 ```
 
 Or save this workflow as `.github/workflows/skills.yml`:
@@ -121,7 +123,7 @@ on: pull_request
 jobs:
   skills:
     runs-on: ubuntu-latest
-    steps: [{ uses: actions/checkout@v4 }, { run: npx @fonecc/skill-trigger ./skills --strict }]
+    steps: [{ uses: actions/checkout@v4 }, { run: npx @fonecc/skill-trigger ./skills }]
 ```
 
 [MIT](./LICENSE) · `npm test` · `npx @fonecc/skill-trigger --help`

@@ -95,13 +95,3 @@ export async function evaluate(skills, data, options = {}) {
   const cases = await routeCases(samples, route, concurrency);
   return { mode, ...settings, ...summarize(cases, names), cases };
 }
-
-export function scoreProject(skills, evaluation) {
-  const efficiency = { A: 1, B: 0.75, C: 0.5, D: 0.25 };
-  const lint = skills.every(skill => !skill.errors.length) ? 1 : 0;
-  const tokens = ratio(skills.reduce((sum, skill) => sum + efficiency[skill.grade], 0), skills.length);
-  const points = evaluation ? 30 * lint + 20 * tokens + 50 * evaluation.f1 : 60 * lint + 40 * tokens;
-  const score = skills.length ? Math.round(points) : 0;
-  const grade = score >= 95 ? 'A+' : score >= 90 ? 'A' : score >= 80 ? 'B' : score >= 70 ? 'C' : 'F';
-  return { score, grade };
-}

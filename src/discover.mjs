@@ -146,7 +146,10 @@ function markdownLinkLines(body, firstLine) {
     const prose = line.replace(/(`+).*?\1/g, '');
     const ref = definition.exec(prose);
     if (ref) addPath(ref);
-    for (const match of prose.matchAll(inline)) addPath(match);
+    for (const match of prose.matchAll(inline)) {
+      // This literal pair is a Markdown template, not a file reference.
+      if (match[0] !== '[Title](URL)') addPath(match);
+    }
   }
   return paths;
 }

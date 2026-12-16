@@ -3,17 +3,20 @@ import { relative } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 const repository = 'https://github.com/fonecc/skill-trigger';
-const badgeColors = { 'A+': '2ea44f', A: '2ea44f', B: '0969da', C: 'd29922', D: 'cf222e', F: 'cf222e' };
-const columns = ['Skill', 'Lint', 'Always-On Tok', 'Body Tok', 'Grade', 'Recall', 'FPR'];
+const columns = ['Skill', 'Lint', 'Est. Always-On', 'Est. Body', 'Budget Grade', 'Recall', 'FPR'];
 const startMarker = '<!-- skill-trigger:start -->';
 const endMarker = '<!-- skill-trigger:end -->';
 const percent = value => `${(value * 100).toFixed(1)}%`;
 const oneLine = value => stripVTControlCharacters(String(value)).replace(/[\s\p{Cc}]+/gu, ' ').trim();
 
-export function badgeFor({ evaluation, score, grade }) {
-  const result = evaluation ? `${Math.round(evaluation.accuracy * 100)}%` : `${score} pts`;
-  const label = encodeURIComponent(`${result} | ${grade}`);
-  const image = `https://img.shields.io/badge/skill--trigger-${label}-${badgeColors[grade]}`;
+function routingLabel(evaluation) {
+  return !evaluation ? 'Routing: not evaluated' : evaluation.mode === 'local' ? 'Local routing' : 'LLM routing simulation';
+}
+
+export function badgeFor({ evaluation }) {
+  const result = evaluation ? `${routingLabel(evaluation)}: ${Math.round(evaluation.accuracy * 100)}%` : routingLabel(evaluation);
+  const label = encodeURIComponent(result);
+  const image = `https://img.shields.io/badge/skill--trigger-${label}-${evaluation ? '0969da' : '6e7781'}`;
   return `[![skill-trigger](${image})](${repository})`;
 }
 
@@ -43,7 +46,7 @@ function diagnostics(report, root) {
       issues.push(`${severity === 'error' ? 'Error' : 'Warning'}: ${location} [${ruleId}] ${message}`);
     }
     if (skill.grade === 'D') {
-      issues.push(`${path}: D (context bloat). Shorten the description or move body details to references/.`);
+      issues.push(`${path}: Budget D (estimated). Shorten the description or move body details to references/.`);
     }
   }
   for (const { skills: [a, b], similarity } of report.overlaps) {
@@ -139,16 +142,15 @@ function terminal(report, root) {
   const { NO_COLOR, FORCE_COLOR } = process.env;
   const color = !NO_COLOR && FORCE_COLOR !== '0' && (process.stdout.isTTY || FORCE_COLOR === '1');
   const paint = (code, text) => color ? `\x1b[${code}m${text}\x1b[0m` : text;
-  const { skills, grade, score, evaluation, totalAlwaysOnTokens, totalEstimatedTokens, readme } = report;
-  const result = paint(statusColors[grade], `${score}/100 (${grade})`);
+  const { skills, evaluation, totalAlwaysOnTokens, totalEstimatedTokens, readme } = report;
   const available = process.stdout.columns || Number(process.env.COLUMNS) || Infinity;
-  const lines = [summaryLine([paint('1;36', 'skill-trigger'), `Skills: ${skills.length}`, `Score: ${result}`,
+  const lines = [summaryLine([paint('1;36', 'skill-trigger'), `Skills: ${skills.length}`, routingLabel(evaluation),
     `Mode: ${oneLine(report.mode)}`, `${report.durationMs} ms`], available)];
   if (evaluation) lines.push(summaryLine(metrics(evaluation), available, '  '));
   else lines.push(report.hint);
   const references = skills.reduce((sum, s) => sum + s.referenceTokens, 0);
-  const budget = [`Always-on: ${totalAlwaysOnTokens}`, `Body: ${totalEstimatedTokens - totalAlwaysOnTokens}`,
-    `References (on demand): ${references}`];
+  const budget = [`Est. always-on: ${totalAlwaysOnTokens}`, `Est. body: ${totalEstimatedTokens - totalAlwaysOnTokens}`,
+    `Est. references (on demand): ${references}`];
   if (evaluation?.mode === 'local') budget.push(`Cutoff: ${evaluation.threshold.toFixed(3)}`);
   lines.push(summaryLine(budget, available));
   if (skills.length) lines.push('', ...terminalTable(skillRows(report), paint, available));
@@ -177,7 +179,7 @@ function escapeMarkdown(value) {
 function markdownTable(headers, rows) {
   const line = cells => `| ${cells.join(' | ')} |`;
   const alignment = headers.map(header => {
-    if (header === 'Grade') return ':---:';
+    if (header === 'Budget Grade') return ':---:';
     return ['Skill', 'Lint', 'Case', 'Expected', 'Actual', 'Prompt'].includes(header) ? '---' : '---:';
   });
   return [line(headers), line(alignment), ...rows.map(row => line(row.map(escapeMarkdown)))].join('\n');
@@ -199,9 +201,9 @@ function markdownDetails(report, root) {
 }
 
 function scorecard(report, details = '') {
-  const { score, grade, evaluation, mode } = report;
+  const { evaluation, mode } = report;
   const count = evaluation?.total ?? 0;
-  const summary = [`**Score: ${score}/100 (${grade})**`, ...(evaluation ? metrics(evaluation) : ['Lint and tokens only'])];
+  const summary = [`**${routingLabel(evaluation)}**`, ...(evaluation ? metrics(evaluation) : [])];
   const separator = ' \u{00b7} ';
   const source = [`Benchmarked with [skill-trigger](${repository})`, `Mode: ${escapeMarkdown(mode)}`,
     `${count} case${count === 1 ? '' : 's'}`];

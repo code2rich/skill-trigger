@@ -79,7 +79,7 @@ test('name-format accepts lowercase slugs of 1-64 characters and requires an exa
 
 test('description-length uses code points and applies only one severity at each boundary', t => {
   const root = project(t);
-  for (const [length, expected] of [[29, 'error'], [30, 'warn'], [59, 'warn'], [60, null], [1024, null], [1025, 'error']]) {
+  for (const [length, expected] of [[1, 'warn'], [29, 'warn'], [30, 'warn'], [59, 'warn'], [60, null], [1024, null], [1025, 'error']]) {
     const description = '\u{20000}'.repeat(length);
     const findings = rule(skillAt(root, { description }), 'description-length');
     assert.deepEqual(findings.map(f => f.severity), expected ? [expected] : [], String(length));
@@ -115,7 +115,7 @@ test('description-negative-boundary applies only in multi-skill projects and rec
   const root = project(t);
   const single = skillAt(root);
   assert.deepEqual(lintSkills([single])[0].warnings, []);
-  for (const exclusion of ['Do not use for releases.', 'NOT FOR releases.', 'Never use for releases.', '\u{4e0d}\u{9002}\u{7528}\u{4e8e} releases.']) {
+  for (const exclusion of ['Do not use for releases.', 'NOT FOR releases.', 'SKIP only when another provider is being worked on (overrides all triggers): OpenAI/GPT/Gemini.', 'Skip when the task concerns releases.', 'Never use for releases.', '\u{4e0d}\u{9002}\u{7528}\u{4e8e} releases.']) {
     const other = skillAt(root, { dir: 'audit', description: `${validDescription} ${exclusion}` });
     const [first, second] = lintSkills([single, other]);
     assert.deepEqual(first.warnings.map(f => [f.ruleId, f.severity]), [['description-negative-boundary', 'warn']]);
@@ -147,9 +147,20 @@ test('broken-relative-links resolves URLs relative to the skill and reports each
   assert.deepEqual(lintSkill(skill), []);
 });
 
-test('body-length excludes frontmatter and the trailing newline at 400 and 600 lines', t => {
+test('ignores the literal Markdown template but checks real paths in the same quote', t => {
   const root = project(t);
-  for (const [length, severity, line] of [[400], [401, 'warn', 405], [600, 'warn', 405], [601, 'error', 605]]) {
+  const skill = skillAt(root, { body: [
+    '> You might also find this helpful: [Title](URL) — one-sentence description.',
+    '> [Guide](references/missing.md) and [License](LICENSE)',
+  ].join('\n') });
+  assert.deepEqual(rule(skill, 'broken-relative-links').map(f => f.message), [
+    'Relative target not found: references/missing.md', 'Relative target not found: LICENSE',
+  ]);
+});
+
+test('body-length excludes frontmatter and the trailing newline at the 500-line recommendation', t => {
+  const root = project(t);
+  for (const [length, severity, line] of [[499], [500, 'warn', 504], [632, 'warn', 504]]) {
     for (const ending of ['', '\n']) {
       const body = Array(length).fill('Step').join('\n') + ending;
       const findings = rule(skillAt(root, { body }), 'body-length');

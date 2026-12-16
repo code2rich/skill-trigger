@@ -34,7 +34,7 @@ function runWithEnv(cwd, env, ...args) {
 const run = (cwd, ...args) => runWithEnv(cwd, { ...process.env, NO_COLOR: '1' }, ...args);
 const startMarker = '<!-- skill-trigger:start -->';
 const endMarker = '<!-- skill-trigger:end -->';
-const badge = '[![skill-trigger](https://img.shields.io/badge/skill--trigger-100%25%20%7C%20A%2B-2ea44f)](https://github.com/fonecc/skill-trigger)';
+const badge = '[![skill-trigger](https://img.shields.io/badge/skill--trigger-Local%20routing%3A%20100%25-0969da)](https://github.com/fonecc/skill-trigger)';
 const review = 'Review code changes when a pull request needs feedback on tests or error handling. Not for release notes.';
 
 test('keeps the short executable and uses the public scoped package for npx', t => {
@@ -48,7 +48,7 @@ test('keeps the short executable and uses the public scoped package for npx', t 
   for (const file of ['README.md', 'README.zh-CN.md']) {
     const text = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
     assert.ok(text.includes(`npm install -g ${pkg.name}`), file);
-    assert.ok(text.includes(`npx ${pkg.name} ./skills --strict`), file);
+    assert.ok(text.includes(`npx ${pkg.name} ./skills`), file);
     assert.doesNotMatch(text, /\bnpx\s+skill-trigger\b/, file);
   }
 });
@@ -77,7 +77,7 @@ test('check reports line numbers, audits remaining skills and skips missing defa
   const terminal = run(root);
   assert.equal(terminal.status, 1);
   assert.match(terminal.stdout, /Error: .*SKILL\.md:3 .*UNQUOTED_COLON.*Quote the entire value/);
-  assert.match(terminal.stdout, /Skills: 2 .*Score: \d+\/100 .*Mode: local .*\d+ ms/);
+  assert.match(terminal.stdout, /Skills: 2 .*Routing: not evaluated .*Mode: local .*\d+ ms/);
   assert.match(terminal.stdout, /broken\s+\| error/);
   assert.match(terminal.stdout, /review\s+\| pass/);
   assert.doesNotMatch(terminal.stdout, /\p{Script=Han}/u);
@@ -153,8 +153,8 @@ test('terminal and Markdown reports show the scorecard and the same copyable bad
   assert.equal(run(root, 'init').status, 0);
   const report = run(root);
   assert.equal(report.status, 0, report.stderr);
-  assert.match(report.stdout, /Skills: 1 .*Score: 100\/100 \(A\+\).*Mode: local .*\d+ ms/);
-  assert.match(report.stdout, /Skill\s+\| Lint \| Always-On Tok \| Body Tok \| Grade \| Recall \|\s+FPR/);
+  assert.match(report.stdout, /Skills: 1 .*Local routing.*Mode: local .*\d+ ms/);
+  assert.match(report.stdout, /Skill\s+\| Lint \| Est. Always-On \| Est. Body \| Budget Grade \| Recall \|\s+FPR/);
   assert.match(report.stdout, /code-review \| pass .*\| A\s+\| 100\.0% \| 0\.0%/);
   assert.doesNotMatch(report.stdout, /\x1b|Diagnostics|Collision matrix/);
   assert.equal(report.stdout.trimEnd().split('\n').at(-1), `README badge: ${badge}`);
@@ -165,7 +165,7 @@ test('terminal and Markdown reports show the scorecard and the same copyable bad
   assert.equal(md.status, 0, md.stderr);
   assert.ok(md.stdout.includes(badge));
   assert.doesNotMatch(md.stdout, /\x1b|Diagnostics/);
-  assert.match(md.stdout, /\| Skill \| Lint \| Always-On Tok \| Body Tok \| Grade \| Recall \| FPR \|/);
+  assert.match(md.stdout, /\| Skill \| Lint \| Est. Always-On \| Est. Body \| Budget Grade \| Recall \| FPR \|/);
   assert.ok(md.stdout.trimEnd().endsWith('<sub>Benchmarked with [skill-trigger](https://github.com/fonecc/skill-trigger) \u{00b7} Mode: local \u{00b7} 4 cases</sub>'));
 });
 
@@ -200,7 +200,7 @@ test('wraps long names without losing text or displacing metrics in an 80-column
   assert.equal(table.slice(2).map(line => line.split(/\s+/)[0]).join(''), name);
 });
 
-test('fits a full score summary in 80 columns and wraps slugs at word boundaries', t => {
+test('fits a full routing summary in 80 columns and wraps slugs at word boundaries', t => {
   const root = project(t);
   const name = 'enterprise-api-contract-review';
   addSkill(root, name, review);
@@ -213,9 +213,9 @@ test('fits a full score summary in 80 columns and wraps slugs at word boundaries
   assert.equal(result.status, 0, result.stderr);
   const [summary, table] = result.stdout.split('\n\n');
   assert.match(summary, /Accuracy: 12\/12 \(100.0%\).*FPR: 0.0%/);
-  assert.match(summary, /References \(on demand\): 10000.*Cutoff:/);
+  assert.match(summary, /Est. references \(on demand\): 10000\s+Cutoff:/);
   assert.ok(`${summary}\n${table}`.split('\n').every(line => line.length <= 80));
-  assert.match(table, /enterprise-api-contract-\s+pass.*100\.0%\s+0\.0%\nreview$/);
+  assert.match(table, /enterprise-api-\s+pass.*100\.0%\s+0\.0%\ncontract-review$/);
 });
 
 test('updates only the marked README block and preserves CRLF, BOM and surrounding text', t => {
@@ -340,7 +340,7 @@ test('custom cases expose static overlap and distinguish it from failed selectio
   assert.equal(run(root, '--eval', 'missing.json').status, 2);
 });
 
-test('reports overlap, fallback score and init hint without an evaluation file', t => {
+test('reports overlap, unevaluated routing and init hint without an evaluation file', t => {
   const root = project(t);
   const description = 'Audit database schema migrations for compatibility and data loss. Not for API changes.';
   addSkill(root, 'audit', description);
@@ -349,8 +349,10 @@ test('reports overlap, fallback score and init hint without an evaluation file',
   assert.equal(result.status, 0, result.stderr);
   const report = JSON.parse(result.stdout);
   assert.deepEqual(report.overlaps, [{ skills: ['audit', 'check'], similarity: 1 }]);
-  assert.equal(report.score, 100);
-  assert.equal(report.grade, 'A+');
+  assert.equal(report.evaluation, null);
+  assert.match(run(root).stdout, /Routing: not evaluated/);
+  assert.equal(report.score, undefined);
+  assert.equal(report.grade, undefined);
   assert.match(report.hint, /skill-trigger init/);
   assert.equal(run(root, '--strict').status, 1);
 });
@@ -399,7 +401,7 @@ test('applies the accuracy floor only in strict mode and accepts an exact bounda
   }
 });
 
-test('badge encodes trigger accuracy separately from the project grade', t => {
+test('badge labels local routing accuracy', t => {
   const root = project(t);
   addSkill(root, 'code-review', review);
   const cases = Array.from({ length: 20 }, (_, i) => ({
@@ -408,8 +410,8 @@ test('badge encodes trigger accuracy separately from the project grade', t => {
   writeFileSync(join(root, 'cases.json'), JSON.stringify(cases));
   const result = run(root, '--eval', 'cases.json', '--badge', '--format', 'json');
   const report = JSON.parse(result.stdout);
-  assert.equal(report.score, 93);
-  assert.equal(report.badge, '[![skill-trigger](https://img.shields.io/badge/skill--trigger-95%25%20%7C%20A-2ea44f)](https://github.com/fonecc/skill-trigger)');
+  assert.equal(report.evaluation.accuracy, 0.95);
+  assert.equal(report.badge, '[![skill-trigger](https://img.shields.io/badge/skill--trigger-Local%20routing%3A%2095%25-0969da)](https://github.com/fonecc/skill-trigger)');
 });
 
 test('diagnoses all three routing failures without publishing prompts in a README', t => {
@@ -442,7 +444,7 @@ test('diagnoses all three routing failures without publishing prompts in a READM
   assert.equal(json.evaluation.collisions[0].prompt, prompt);
   assert.equal(json.readme.status, 'updated');
   const updated = readFileSync(file, 'utf8');
-  assert.match(updated, /0%25%20%7C%20F-cf222e/);
+  assert.match(updated, /Local%20routing%3A%200%25-0969da/);
   assert.doesNotMatch(updated, /Private|Collision matrix|SKILL\.md|\d+ ms/);
 });
 
@@ -501,7 +503,7 @@ test('routes mixed Chinese and English queries by description, not by skill name
   assert.equal(evaluation.cases[0].selectedSkill, name);
   assert.equal(evaluation.cases[1].selectedSkill, 'NONE');
   assert.equal(evaluation.cases[0].prompt, query);
-  assert.match(badge, /skill--trigger-100%25%20%7C%20A%2B-2ea44f/);
+  assert.match(badge, /skill--trigger-Local%20routing%3A%20100%25-0969da/);
   const terminal = run(root, ...args);
   assert.ok(terminal.stdout.includes(name));
   assert.match(terminal.stdout, /Accuracy: 2\/2 \(100\.0%\)/);
@@ -530,15 +532,15 @@ test('shows the three token budgets and highlights grade D only in formatted rep
   const terminal = runWithEnv(root, { FORCE_COLOR: '1' });
   assert.equal(terminal.status, 0, terminal.stderr);
   assert.match(terminal.stdout, /\x1b\[31mD\x1b\[0m/);
-  assert.match(terminal.stdout, /Always-on: \d+ .*Body: 7001 .*References \(on demand\): 1/);
+  assert.match(terminal.stdout, /Est. always-on: \d+ .*Est. body: 7001 .*Est. references \(on demand\): 1/);
   const plain = runWithEnv(root, { FORCE_COLOR: '1', NO_COLOR: '1' });
   assert.doesNotMatch(plain.stdout, /\x1b/);
-  assert.match(plain.stdout, /D \(context bloat\).*references\//);
+  assert.match(plain.stdout, /Budget D \(estimated\).*references\//);
   const [header, row] = plain.stdout.split('\n').filter(line => /^(?:Skill |review )/.test(line));
   const positions = text => [...text.matchAll(/\|/g)].map(match => match.index);
   assert.deepEqual(positions(row), positions(header));
   const markdown = run(root, '--format', 'markdown');
-  assert.match(markdown.stdout, /D \(context bloat\)/);
+  assert.match(markdown.stdout, /Budget D \(estimated\)/);
   assert.doesNotMatch(markdown.stdout, /\x1b/);
   const json = run(root, '--format', 'json');
   assert.equal(JSON.parse(json.stdout).skills[0].grade, 'D');

@@ -2,11 +2,11 @@
 
 skill-trigger 是一款零依赖的 Node.js 命令行工具，按 Agent Skills 规范检查 `SKILL.md` 文件，估算渐进式披露各阶段的 Token 预算，检测多个 Skill 之间的触发冲突，并为 Claude Code、Cursor、Codex 和 Antigravity 评测 Skill 路由准确率。
 
-[![skill-trigger](https://img.shields.io/badge/skill--trigger-100%25%20%7C%20A%2B-2ea44f)](https://github.com/fonecc/skill-trigger) · [示例 Skill](./test/fixtures/skills) · [12 条评测用例](./test/fixtures/skills/evals/trigger-cases.json) · [English](./README.md)
+[![skill-trigger](https://img.shields.io/badge/skill--trigger-Local%20routing%3A%20100%25-0969da)](https://github.com/fonecc/skill-trigger) · [示例 Skill](./test/fixtures/skills) · [12 条评测用例](./test/fixtures/skills/evals/trigger-cases.json) · [English](./README.md)
 
-**Score: 100/100 (A+)** · Accuracy: 12/12 (100.0%) · Precision: 100.0% · Recall: 100.0% · F1: 100.0% · FPR: 0.0%
+**Local routing** · Accuracy: 12/12 (100.0%) · Precision: 100.0% · Recall: 100.0% · F1: 100.0% · FPR: 0.0%
 
-| Skill | Lint | Always-On Tok | Body Tok | Grade | Recall | FPR |
+| Skill | Lint | Est. Always-On | Est. Body | Budget Grade | Recall | FPR |
 | --- | --- | ---: | ---: | :---: | ---: | ---: |
 | code-review | pass | 42 | 56 | A | 100.0% | 0.0% |
 | release-notes | pass | 39 | 53 | A | 100.0% | 0.0% |
@@ -73,11 +73,11 @@ npx @fonecc/skill-trigger ./skills --update-readme README.md
 | --- | --- |
 | `frontmatter-valid` | 前置元数据合法，`name` 和 `description` 非空。值含英文冒号加空格 `: ` 时需加引号。 |
 | `name-format` | 与父目录同名，1–64 个小写英文字母或数字，词间可用单个连字符。 |
-| `description-length` | 30–1,024 个字符，30–59 个字符时警告。 |
+| `description-length` | 1–1,024 个字符，1–59 个字符时警告。 |
 | `description-trigger-clarity` | 任务或触发条件不清晰时警告。 |
 | `description-negative-boundary` | 多 Skill 项目未说明排除场景时警告。 |
 | `broken-relative-links` | 相对链接和图片的目标必须存在。 |
-| `body-length` | 正文超过 400 行警告，超过 600 行报错。 |
+| `body-length` | 正文达到 500 行时提示拆分。 |
 | `duplicate-name` | Skill 名称不得重复。 |
 
 | Token 等级 | A | B | C | D |
@@ -86,7 +86,9 @@ npx @fonecc/skill-trigger ./skills --update-readme README.md
 | 触发后加载：正文 | ≤2,500 | ≤4,500 | ≤7,000 | >7,000 |
 | 效率得分 | 100% | 75% | 50% | 25% |
 
-两项取较差等级。按需加载的 `references/` 不扣分。**项目总分** = 规范无错误 30% + 平均 Token 效率 20% + F1 50%。无用例时规范占 60%，效率占 40%。等级：A+ ≥95，A ≥90，B ≥80，C ≥70，低于 70 为 F。
+两项取较差等级。按需加载的 `references/` 不扣分。规范检查、预算估算和路由指标独立展示。没有用例时显示未评测；本地及 LLM 路由指标不代表原生 Skill 触发效果。
+
+JSON 报告不再包含项目级 `score` 和 `grade`；预算等级见 `skills[].grade`，路由指标见 `evaluation`。
 
 **退出码：** `0` 通过 · `1` 规范错误 · `2` 用法、配置或运行时错误。启用 `--strict` 后，出现警告、未发现 Skill 或准确率低于 `--min-accuracy`（默认 85%）时也返回 `1`。没有用例时不检查准确率。
 
@@ -111,7 +113,7 @@ npx @fonecc/skill-trigger ./skills --update-readme README.md
 ```yaml
 - name: Check skill triggers
   env: { npm_config_yes: 'true' }
-  run: npx @fonecc/skill-trigger ./skills --strict
+  run: npx @fonecc/skill-trigger ./skills
 ```
 
 也可将以下完整工作流保存为 `.github/workflows/skills.yml`：
@@ -121,7 +123,7 @@ on: pull_request
 jobs:
   skills:
     runs-on: ubuntu-latest
-    steps: [{ uses: actions/checkout@v4 }, { run: npx @fonecc/skill-trigger ./skills --strict }]
+    steps: [{ uses: actions/checkout@v4 }, { run: npx @fonecc/skill-trigger ./skills }]
 ```
 
 [MIT 许可证](./LICENSE) · `npm test` · `npx @fonecc/skill-trigger --help`

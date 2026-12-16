@@ -61,6 +61,7 @@ const englishBoundary = /\b(?:(?:do not|don['\u{2019}]t|never) use(?: this skill
 // Chinese equivalents of "not applicable", "not for", "unsupported" and "do not use".
 const chineseBoundary = /\u{4e0d}(?:\u{9002}\u{7528}\u{4e8e}?|\u{7528}\u{4e8e}|\u{652f}\u{6301})|(?:\u{4e0d}[\u{8981}\u{5e94}]|\u{8bf7}?\u{52ff})\u{4f7f}?\u{7528}\u{4e8e}?/u;
 const boundary = new RegExp(`${englishBoundary.source}|${chineseBoundary.source}|\u{6392}\u{9664}`, 'iu');
+const conditionalSkip = /\bskip (?:only )?when\s+\S/i;
 const trigger = /\b(?:when(?:ever)?|if|for|trigger(?:s|ed|ing)?|use(?: this skill)? to)\b[\s:]+\S/i;
 const action = /\b(?:use|(?:analy[sz]e|build|check|convert|create|debug|detect|draft|extract|fix|format|generate|parse|run|summarize|test|update|validate|write)s?|[a-z]{3,}ing)\b/i;
 const directTask = /\b(?:audit(?:s|ing)?|review(?:s|ing)?|migrat(?:e|es|ing))\s+[\p{L}\p{N}]/iu;
@@ -73,7 +74,14 @@ export function splitTriggerText(description) {
   const exclusions = [];
   const sentences = description.split(/\.(?=\s|$)|[!?;\n\u{3002}\u{ff01}\u{ff1f}\u{ff1b}]/u);
   for (const sentence of sentences) {
+    const skip = conditionalSkip.exec(sentence);
     const match = boundary.exec(sentence);
+    // Conditional prose is not a keyword veto: mentioning an excluded provider
+    // does not establish that the user is actually working on that provider.
+    if (skip && (!match || skip.index < match.index)) {
+      positive.push(sentence.slice(0, skip.index));
+      continue;
+    }
     if (!match) {
       positive.push(sentence);
       continue;
@@ -133,16 +141,16 @@ export function lintSkill(skill, { multiSkill = false, duplicate = false } = {})
   if (typeof description === 'string' && description.trim()) {
     const text = description.trim().replace(/\s+/gu, ' ');
     const length = [...description.trim()].length;
-    if (length < 30 || length > 1024) {
-      report('description-length', 'error', `Expected 30-1024 characters in description, found ${length}.`, descriptionLine);
+    if (length > 1024) {
+      report('description-length', 'error', `Expected 1-1024 characters in description, found ${length}.`, descriptionLine);
     } else if (length < 60) {
       report('description-length', 'warn', `Description has ${length} characters. Aim for at least 60.`, descriptionLine);
     }
     if (!hasTriggerIntent(text)) {
       report('description-trigger-clarity', 'warn', 'Describe the task and when to trigger it. Try "Use when the user asks to ...".', descriptionLine);
     }
-    if (multiSkill && !boundary.test(text)) {
-      report('description-negative-boundary', 'warn', 'Add a "Do not use for ..." clause to prevent overlap with other skills.', descriptionLine);
+    if (multiSkill && !boundary.test(text) && !conditionalSkip.test(text)) {
+      report('description-negative-boundary', 'warn', 'No explicit exclusion wording detected in the description. Consider clarifying where skills overlap.', descriptionLine);
     }
   }
 
@@ -152,11 +160,10 @@ export function lintSkill(skill, { multiSkill = false, duplicate = false } = {})
     }
   }
   const lines = body.split('\n').length - Number(body.endsWith('\n') || !body);
-  if (lines > 400) {
-    const limit = lines > 600 ? 600 : 400;
-    report('body-length', limit === 600 ? 'error' : 'warn',
-      `Body has ${lines} lines (limit: ${limit}). Move details to references/ for progressive disclosure.`,
-      locations && locations.body + limit);
+  if (lines >= 500) {
+    report('body-length', 'warn',
+      `Body has ${lines} lines (recommended: under 500). Move details to references/ for progressive disclosure.`,
+      locations && locations.body + 499);
   }
   return findings;
 }
