@@ -55,6 +55,10 @@ npx @fonecc/skill-trigger ./skills --update-readme README.md
 <!-- skill-trigger:end -->
 ```
 
+## 可选的 Claude Code 插件
+
+在仓库根目录运行 `claude --plugin-dir "$PWD"`。需要支持函数钩子的 Claude Code（已在 2.1.330 验证），以及 PATH 中的 Node.js 20+。Claude Code 的 `Edit` 或 `Write` 成功修改 `SKILL.md` 后，插件会启动本地 Node.js 进程，检查该文件及其相对链接是否存在，有问题才弹出简短提示。不安装依赖、不调用模型、不阻断编辑，也不监听 shell 或外部编辑器的改动。跨 Skill 检查、Token 预算和路由评测仍使用 CLI。
+
 ## 为什么用 `skill-trigger`？
 
 你的 Agent Skill 该触发时能命中吗？会不会抢走其他 Skill 的请求、挤占上下文？零依赖，1 秒本地检查，生成 README 徽章。

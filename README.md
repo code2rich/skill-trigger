@@ -55,6 +55,10 @@ Signals never change ranking, accuracy, or exit status.
 <!-- skill-trigger:end -->
 ```
 
+## Optional Claude Code plugin
+
+From the repository checkout, run `claude --plugin-dir "$PWD"` with a Claude Code build that supports function hooks (validated on 2.1.330) and Node.js 20+ on PATH. Successful Claude Code `Edit` and `Write` calls on `SKILL.md` run the bundled single-file linter and show a brief notification if it finds an issue. Clean edits stay quiet. The hook starts a local Node.js process and reads the edited file and checks its relative link targets. It does not install packages, call a model, or block edits. Shell and external editor changes are not watched. For cross-skill checks, token budgets and routing use the CLI.
+
 ## Why `skill-trigger`?
 
 Test whether your AI Agent Skills actually trigger, don't collide, and don't bloat context — zero dependencies, 1-second local check + README badge.
