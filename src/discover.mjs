@@ -5,6 +5,10 @@ const ignored = new Set(['node_modules', '.git', 'dist']);
 const delimiter = /^---[ \t]*$/;
 const blankOrComment = /^\s*(?:#|$)/;
 const indentation = line => line.match(/^ */)[0].length;
+const field = /^([\p{L}\p{N}_.\/-]+)[ \t]*:(?:[ \t]+(.*))?$/u;
+const listItem = /^-(?:[ \t]+|$)/;
+const unquotedColon = /:(?:[ \t]|$)/;
+const stripComment = text => text.replace(/(?:^|[ \t])#.*/, '').trimEnd();
 
 function readBlock(lines, start, end, parentIndent, style) {
   const parts = [];
@@ -42,6 +46,49 @@ function readQuoted(value) {
   return quoted[0] === '"' ? JSON.parse(quoted) : quoted.slice(1, -1).replaceAll("''", "'");
 }
 
+// Only flat scalar sequences are supported in flow style. Commas inside quotes are data.
+function readInlineList(text) {
+  const items = [];
+  const token = /"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s,\[\]{}'"#][^,\[\]{}]*/y;
+  let pos = 1;
+  while (pos < text.length) {
+    while (/[ \t]/.test(text[pos])) pos++;
+    if (text[pos] === ']' && /^(?:[ \t]+#.*)?$/.test(text.slice(pos + 1))) return items;
+    token.lastIndex = pos;
+    const item = token.exec(text)?.[0].trimEnd();
+    if (!item) break;
+    if (/^["']/.test(item)) items.push(readQuoted(item));
+    else if (unquotedColon.test(item) || stripComment(item) !== item) break;
+    else items.push(item);
+    pos = token.lastIndex;
+    while (/[ \t]/.test(text[pos])) pos++;
+    if (text[pos] === ',') pos++;
+    else if (text[pos] !== ']') break;
+  }
+  throw new SyntaxError('Invalid inline list');
+}
+
+function readPlain(lines, start, end, parentIndent, first) {
+  const parts = [];
+  let next = start;
+  let text = first;
+  while (next < end) {
+    const value = stripComment(text);
+    if (unquotedColon.test(value)) return { invalidLine: next + 1, next: next + 1 };
+    parts.push(value);
+    next++;
+    if (value !== text) break;
+    const emptyStart = next;
+    while (next < end && !lines[next].trim()) next++;
+    if (next === end) break;
+    const indent = indentation(lines[next]);
+    text = lines[next].slice(indent).trimEnd();
+    if (indent <= parentIndent || /^[#\t]/.test(text) || field.test(text)) break;
+    parts.push(next === emptyStart ? ' ' : '\n'.repeat(next - emptyStart));
+  }
+  return { value: parts.join(''), next };
+}
+
 export function parseFrontmatter(source) {
   const text = source.replace(/^\u{feff}/u, '').replace(/\r\n?/g, '\n');
   const lines = text.split('\n');
@@ -67,54 +114,89 @@ export function parseFrontmatter(source) {
     const raw = lines[i];
     if (blankOrComment.test(raw)) continue;
     const line = i + 1;
-    const indent = indentation(raw);
+    let indent = indentation(raw);
+    let text = raw.slice(indent);
     while (indent < stack.at(-1).indent) stack.pop();
-    const { fields } = stack.at(-1);
+    // A sequence may start at its parent key's indentation. The next sibling ends it.
+    if (stack.at(-1).indentless && !listItem.test(text)) stack.pop();
     if (indent !== stack.at(-1).indent || raw[indent] === '\t') {
       errors.push({ code: 'INVALID_INDENT', line, message: 'Inconsistent indentation. Use spaces to align fields.' });
       continue;
     }
-    const match = /^([\p{L}\p{N}_.\/-]+)[ \t]*:(?:[ \t]+(.*))?$/u.exec(raw.slice(indent));
-    if (!match || match[1] === '__proto__') {
-      errors.push({ code: 'INVALID_FIELD', line, message: 'Expected a field in key: value format.' });
-      continue;
-    }
-    const key = match[1];
-    if (Object.hasOwn(fields, key)) {
-      errors.push({ code: 'DUPLICATE_KEY', line, message: `Duplicate field: ${key}.` });
-      continue;
-    }
-    if (indent === 0) locations.fields[key] = line;
-    const scalar = (match[2] ?? '').trimEnd();
-    if (/^["']/.test(scalar)) {
-      try {
-        fields[key] = readQuoted(scalar);
-      } catch {
-        errors.push({ code: 'INVALID_QUOTE', line, message: `Invalid quotes or escape sequence in ${key}.` });
+    let { fields } = stack.at(-1);
+    if (Array.isArray(fields)) {
+      const dash = listItem.exec(text);
+      if (!dash) {
+        errors.push({ code: 'INVALID_FIELD', line, message: 'Expected a list item starting with "- ".' });
+        continue;
       }
-      continue;
+      text = text.slice(dash[0].length);
+      if (field.test(text)) {
+        const child = {};
+        fields.push(child);
+        fields = child;
+        indent += dash[0].length;
+        stack.push({ indent, fields });
+      }
+    }
+    let key = fields.length;
+    if (!Array.isArray(fields)) {
+      const match = field.exec(text);
+      if (!match || match[1] === '__proto__') {
+        errors.push({ code: 'INVALID_FIELD', line, message: 'Expected a field in key: value format.' });
+        continue;
+      }
+      key = match[1];
+      if (Object.hasOwn(fields, key)) {
+        errors.push({ code: 'DUPLICATE_KEY', line, message: `Duplicate field: ${key}.` });
+        continue;
+      }
+      if (indent === 0) locations.fields[key] = line;
+      text = match[2] ?? '';
     }
 
-    const value = scalar.replace(/(?:^|[ \t])#.*/, '').trimEnd();
-    if (!value) {
+    let scalar = text.trimEnd();
+    if (!scalar || scalar.startsWith('#')) {
       let next = i + 1;
       while (next < end && blankOrComment.test(lines[next])) next++;
       const childIndent = indentation(lines[next]);
-      if (childIndent > indent) {
-        fields[key] = {};
-        stack.push({ indent: childIndent, fields: fields[key] });
-      } else {
+      const child = lines[next].slice(childIndent);
+      const sequence = listItem.test(child);
+      const indentless = sequence && childIndent === indent && !Array.isArray(fields);
+      if ((!indentless && childIndent <= indent) || child.startsWith('\t')) {
         fields[key] = '';
+        continue;
       }
-    } else if (/^[|>][+-]?$/.test(value)) {
-      const block = readBlock(lines, i + 1, end, indent, value);
-      fields[key] = block.value;
-      i = block.next - 1;
-    } else if (/:(?:[ \t]|$)/.test(value)) {
-      errors.push({ code: 'UNQUOTED_COLON', line, message: `${key} contains an unquoted ": ". Quote the entire value or use a | or > block.` });
-    } else {
-      fields[key] = value;
+      if (sequence || field.test(child)) {
+        fields[key] = sequence ? [] : {};
+        stack.push({ indent: childIndent, fields: fields[key], indentless });
+        continue;
+      }
+      scalar = child.trimEnd();
+      i = next;
     }
+
+    if (scalar.startsWith('[') || /^["']/.test(scalar)) {
+      const list = scalar.startsWith('[');
+      try {
+        fields[key] = list ? readInlineList(scalar) : readQuoted(scalar);
+      } catch {
+        errors.push(list
+          ? { code: 'INVALID_LIST', line: i + 1, message: `Expected a list of scalar values in ${key}.` }
+          : { code: 'INVALID_QUOTE', line: i + 1, message: `Invalid quotes or escape sequence in ${key}.` });
+      }
+      continue;
+    }
+    const style = stripComment(scalar);
+    const parsed = /^[|>][+-]?$/.test(style)
+      ? readBlock(lines, i + 1, end, indent, style)
+      : readPlain(lines, i, end, indent, scalar);
+    if (parsed.invalidLine) {
+      errors.push({ code: 'UNQUOTED_COLON', line: parsed.invalidLine, message: `${key} contains an unquoted ": ". Quote the entire value or use a | or > block.` });
+    } else {
+      fields[key] = parsed.value;
+    }
+    i = parsed.next - 1;
   }
   return result;
 }

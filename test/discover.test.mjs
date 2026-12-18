@@ -71,6 +71,95 @@ description: "Generate report: \\"Weekly\\" #1" # ignored: yes
   });
 });
 
+test('keeps nested block lists, quoted items and sibling mappings in Workspace-style metadata', () => {
+  const { frontmatter, errors, locations, body } = parseFrontmatter(`---
+name: calendar-agenda
+description: "Google Calendar: Show upcoming events."
+metadata:
+  version: 0.22.5
+  openclaw:
+    requires:
+      bins: # command line tools
+        - gws
+      skills:
+        - gws-calendar # service
+        # another dependency
+        - 'partner: events'
+        - "a # literal"
+    cliHelp: "gws calendar +agenda --help"
+license: MIT
+---
+# Agenda`);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(frontmatter.metadata, {
+    version: '0.22.5', openclaw: {
+      requires: { bins: ['gws'], skills: ['gws-calendar', 'partner: events', 'a # literal'] },
+      cliHelp: 'gws calendar +agenda --help',
+    },
+  });
+  assert.equal(frontmatter.license, 'MIT');
+  assert.deepEqual(locations.fields, { name: 2, description: 3, metadata: 4, license: 16 });
+  assert.equal(locations.body, 18);
+  assert.equal(body, '# Agenda');
+});
+
+test('folds indented plain descriptions, including inline starts and blank paragraphs, without eating the next field', () => {
+  for (const first of ['description: React patterns', 'description: # task\n  React patterns']) {
+    const text = `---\nname: components\n${first}\n    for scalable libraries.\n  Use for https://docs.test:443/#intro\n\n  Check React 19. # note\nlicense: MIT\n---\nBody`;
+    const { errors, frontmatter, body, locations } = parseFrontmatter('\u{feff}' + text.replaceAll('\n', '\r\n'));
+    assert.deepEqual(errors, []);
+    assert.equal(frontmatter.description, 'React patterns for scalable libraries. Use for https://docs.test:443/#intro\nCheck React 19.');
+    assert.equal(locations.fields.description, 3);
+    assert.equal(locations.fields.license, text.split('\n').indexOf('license: MIT') + 1);
+    assert.equal(frontmatter.license, 'MIT');
+    assert.equal(body, 'Body');
+  }
+});
+
+test('distinguishes lists of mappings, indentless lists and inline scalar lists from prose', () => {
+  const { frontmatter, errors } = parseFrontmatter(`---
+metadata:
+  tools:
+  - name: docs
+    flags: [read, 'with, comma', "a: #b", https://example.org/#here] # options
+  - name: chat
+    flags: []
+  examples:
+    - Generate reports
+      for the whole team
+    - |-
+      Keep: literal
+  note:
+    "a: b" # label
+description: -1 is a number
+---`);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(frontmatter.metadata, {
+    tools: [{ name: 'docs', flags: ['read', 'with, comma', 'a: #b', 'https://example.org/#here'] }, { name: 'chat', flags: [] }],
+    examples: ['Generate reports for the whole team', 'Keep: literal'], note: 'a: b',
+  });
+  assert.equal(frontmatter.description, '-1 is a number');
+});
+
+test('reports malformed lists and continuations at their original lines and recovers at a sibling', () => {
+  for (const [snippet, code, line] of [
+    ['  bins:\n    - ok\n    bad: value', 'INVALID_FIELD', 5],
+    ['  bins:\n    - "unfinished', 'INVALID_QUOTE', 4],
+    ['  bins:\n    - name: a\n      name: b', 'DUPLICATE_KEY', 5],
+    ['  bins:\n    - __proto__: forbidden', 'INVALID_FIELD', 4],
+    ['  bins:\n    - ok\n   sibling: value', 'INVALID_INDENT', 5],
+    ['  bins: [first, , second]', 'INVALID_LIST', 3],
+    ['  bins: [first, second', 'INVALID_LIST', 3],
+    ['  note: first\n    more words: invalid', 'UNQUOTED_COLON', 4],
+    ['  note: first # end\n    not a continuation', 'INVALID_INDENT', 4],
+    ['  note: text\n  \twrong indent', 'INVALID_INDENT', 4],
+  ]) {
+    const { errors, frontmatter } = parseFrontmatter(`---\nmetadata:\n${snippet}\nlicense: MIT\n---`);
+    assert.deepEqual(errors.map(e => [e.code, e.line]), [[code, line]], snippet);
+    assert.equal(frontmatter.license, 'MIT');
+  }
+});
+
 test('reports the original line of an unquoted colon in description and preserves the body', t => {
   const bad = '\u{feff}---\r\nname: broken\r\n# note\r\n\r\ndescription: Use for: debugging\r\n---\r\n# Help';
   const [skill] = discoverSkills(fixtures(t, { broken: bad }));

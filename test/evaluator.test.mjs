@@ -194,9 +194,155 @@ test('counts a wrong winner as both a false positive and a miss, not two failed 
   ]);
 });
 
+test('explain keeps decisions label-blind and only retains top two plus the expected match', async () => {
+  const skills = ['zeta', 'gamma', 'beta', 'alpha'].map(name => ({ name, description: 'Review quarterly revenue statements.' }));
+  const cases = ['alpha', 'zeta', null].map(expectedSkill => ({ prompt: 'Review quarterly revenue statements.', expectedSkill }));
+  const plain = await evaluate(skills, cases);
+  const result = await evaluate(skills, cases, { explain: true });
+  assert.deepEqual(result.cases, plain.cases);
+  assert.deepEqual(result.collisions.map(({ explanation, ...c }) => c), plain.collisions);
+  const [wrong, extra] = result.collisions.map(c => c.explanation);
+  assert.equal(wrong.code, 'WRONG_SKILL');
+  assert.equal(wrong.expectedRank, 4);
+  assert.equal(wrong.topGap, 0);
+  assert.deepEqual(wrong.signals, ['AMBIGUOUS_MATCH']);
+  assert.deepEqual(extra.signals, ['AMBIGUOUS_MATCH']);
+  assert.deepEqual(wrong.candidates.map(c => [c.rank, c.name]), [[1, 'alpha'], [2, 'beta'], [4, 'zeta']]);
+  assert.ok(wrong.candidates[0].phraseBonus > 0);
+  assert.match(wrong.suggestion, /tie/);
+  assert.equal(extra.code, 'FALSE_TRIGGER');
+  assert.equal(extra.expectedRank, null);
+  assert.equal(extra.candidates.length, 2);
+  assert.equal(result.cases[0].score, wrong.candidates[0].score);
+});
+
+test('explain distinguishes absence, cutoff and actual exclusion loss for the expected skill', async () => {
+  const skills = [{ name: 'report', description: 'Generate invoices. Not for payroll migrations.' }];
+  const result = await evaluate(skills, [
+    { prompt: 'Blue skies', expectedSkill: 'report' },
+    { prompt: '/report payroll migrations', expectedSkill: 'report' },
+    { prompt: 'Generate invoices for payroll', expectedSkill: null },
+  ], { explain: true, threshold: 0 });
+  const [missing, veto, partial] = result.collisions.map(c => c.explanation);
+  assert.equal(missing.code, 'NO_MATCH');
+  assert.equal(missing.expectedRank, null);
+  assert.deepEqual(missing.candidates, []);
+  assert.equal(veto.code, 'EXCLUDED');
+  const [blocked] = veto.candidates;
+  assert.equal(blocked.score, 0);
+  assert.equal(blocked.penalty, 1);
+  assert.equal(blocked.exclusion, 'payroll migrations');
+  assert.ok(blocked.nameBonus > 0 && blocked.invocationBonus > 0);
+  const [soft] = partial.candidates;
+  assert.deepEqual(soft.matchedTerms, ['generate', 'invoices']);
+  assert.equal(soft.penalty, 0.25);
+  assert.equal(soft.score, soft.scoreBeforeExclusion * 0.75);
+  const cases = [{ prompt: 'Generate invoices for payroll', expectedSkill: 'report' }];
+  for (const [threshold, code] of [[soft.scoreBeforeExclusion, 'EXCLUDED'], [999, 'BELOW_THRESHOLD']]) {
+    const run = await evaluate(skills, cases, { threshold, explain: true });
+    assert.equal(run.collisions[0].explanation.code, code);
+    assert.equal(run.collisions[0].explanation.threshold, threshold);
+  }
+});
+
+test('explain distinguishes a blocked target from an eligible one even when another skill wins', async () => {
+  const skills = [
+    { name: 'pdf', description: 'Read invoices.', errors: [{ ruleId: 'duplicate-name' }] },
+    { name: 'pdf', description: 'Write PDFs.', errors: [{ ruleId: 'duplicate-name' }] },
+    { name: 'invoice', description: 'Prepare invoices.', errors: [{ ruleId: 'name-format' }] },
+    { name: 'broken', description: 'Read bills.', errors: [{ ruleId: 'frontmatter-valid' }] },
+    { name: 'ledger', errors: [{ ruleId: 'frontmatter-valid' }] },
+    { name: 'ledger', description: 'Calculate payments.', errors: [{ ruleId: 'broken-relative-links' }] },
+  ];
+  const cases = [
+    { prompt: '/ledger', expectedSkill: 'pdf' }, { prompt: 'Bills', expectedSkill: 'invoice' },
+    { prompt: '查看账单', expectedSkill: 'broken' }, { prompt: 'Cloudless skies', expectedSkill: 'ledger' },
+    { prompt: '/ledger', expectedSkill: 'ledger' },
+  ];
+  const plain = await evaluate(skills, cases);
+  const result = await evaluate(skills, cases, { explain: true });
+  assert.deepEqual(result.cases, plain.cases);
+  assert.equal(result.total, 5);
+  assert.equal(result.passed, 1);
+  assert.deepEqual(result.collisions.map(c => c.blockedBy), ['duplicate-name', 'name-format', 'frontmatter-valid', undefined]);
+  const [duplicate, mismatch, broken, missed] = result.collisions.map(c => c.explanation);
+  assert.equal(duplicate.code, 'WRONG_SKILL');
+  assert.deepEqual(duplicate.signals, ['NOT_IN_CATALOG', 'DUPLICATE_NAME']);
+  assert.equal(duplicate.expectedRank, null);
+  assert.deepEqual(duplicate.candidates.map(c => c.name), ['ledger']);
+  assert.match(duplicate.suggestion, /unique name/);
+  assert.deepEqual(mismatch.signals, ['NOT_IN_CATALOG']);
+  assert.match(mismatch.suggestion, /name-format/);
+  assert.deepEqual(broken.signals, ['NOT_IN_CATALOG']);
+  assert.deepEqual(missed.signals, []);
+  assert.equal(missed.code, 'NO_MATCH');
+});
+
+test('script mismatch is conservative and uses only the positive description of an unranked target', async () => {
+  const skills = [
+    { name: 'transcribe', description: 'Transcribe meeting recordings. 不适用于翻译。' },
+    { name: 'ledger', description: '核算每月账单。' },
+    { name: 'mixed', description: 'Compare API 数据。' },
+  ];
+  const rows = [
+    ['把会议录音转成文字。', 'transcribe'], ['Calculate monthly bills', 'ledger'],
+    ['把 WAV 录音转成文字', 'transcribe'], ['A recipe', 'mixed'], ['123', 'transcribe'],
+    ['A recipe', 'transcribe'], ['Transcribe', 'transcribe'],
+  ];
+  const result = await evaluate(skills, rows.map(([prompt, expectedSkill]) => ({ prompt, expectedSkill })),
+    { explain: true, threshold: 999 });
+  const failures = result.collisions.map(c => c.explanation);
+  assert.deepEqual(failures.map(e => e.signals), [['LANGUAGE_MISMATCH'], ['LANGUAGE_MISMATCH'], [], [], [], [], []]);
+  assert.match(failures[0].suggestion, /does not translate/);
+  assert.equal(failures[6].code, 'BELOW_THRESHOLD');
+});
+
+test('name-only signal requires an implicit full name with no additional matched terms', async () => {
+  const skills = [{ name: 'pdf', description: 'Read and create PDF invoices.' }];
+  const prompts = ['What do the initials PDF mean?', '/pdf', 'Run pdf.', 'Create a PDF invoice'];
+  const data = prompts.map(prompt => ({ prompt, expectedSkill: null }));
+  const result = await evaluate(skills, data, { explain: true });
+  assert.deepEqual(result.cases, (await evaluate(skills, data)).cases);
+  assert.deepEqual(result.collisions.map(c => c.explanation.signals), [['NAME_ONLY_MATCH'], [], [], []]);
+  assert.match(result.collisions[0].explanation.suggestion, /mere mention/);
+  assert.match(result.collisions[1].explanation.suggestion, /explicitly invokes/);
+});
+
+test('near ties require two viable positive scores and never change the winner', async () => {
+  const text = 'Export invoices for customers during monthly accounting and tax reconciliation.';
+  const skills = [{ name: 'alpha', description: text }, { name: 'beta', description: `${text} Financial.` }];
+  const cases = [{ prompt: 'Export invoices', expectedSkill: 'beta' }];
+  const result = await evaluate(skills, cases, { explain: true });
+  const [{ actualSkill, explanation }] = result.collisions;
+  assert.equal(actualSkill, 'alpha');
+  assert.ok(explanation.topGap > 0);
+  assert.deepEqual(explanation.signals, ['AMBIGUOUS_MATCH']);
+  const high = await evaluate(skills, cases, { explain: true, threshold: explanation.candidates[0].score });
+  assert.deepEqual(high.collisions[0].explanation.signals, []);
+  const vetoed = skills.map(s => ({ ...s, description: `${s.description} Not for payroll.` }));
+  const blocked = await evaluate(vetoed, [{ prompt: 'Export invoices payroll', expectedSkill: 'beta' }], { explain: true, threshold: 0 });
+  assert.equal(blocked.collisions[0].explanation.code, 'EXCLUDED');
+  assert.deepEqual(blocked.collisions[0].explanation.signals, []);
+});
+
 test('handles zero denominators in routing metrics', async () => {
   const miss = await evaluate(catalog, [{ prompt: 'Fly a kite', expectedSkill: 'notes' }]);
   assert.deepEqual([miss.precision, miss.recall, miss.f1, miss.fpr], [0, 0, 0, 0]);
+});
+
+test('conditional negatives do not pollute routing or overlap and are not blanket vetoes', () => {
+  const sheets = {
+    name: 'sheets',
+    description: 'Create spreadsheets. Do NOT trigger when the primary deliverable is a Word document, HTML report, or database pipeline.',
+  };
+  const router = createLocalRouter([sheets], { threshold: 0 });
+  assert.equal(router.route('Write a Word document or HTML report.').selectedSkill, 'NONE');
+  assert.equal(router.route('Create spreadsheets from an HTML report.').selectedSkill, 'sheets');
+  assert.deepEqual(descriptionOverlaps([sheets, {
+    name: 'reports', description: 'The primary deliverable is a Word document, HTML report, or database pipeline.',
+  }]), []);
+  const explicit = createLocalRouter([{ ...sheets, description: 'Create spreadsheets. Do not trigger for payroll.' }]);
+  assert.equal(explicit.route('/sheets for payroll').selectedSkill, 'NONE');
 });
 
 test('conditional skip prose is not a positive keyword or a mention-based veto', () => {

@@ -57,44 +57,43 @@ export function auditTokens({ frontmatter, body, filePath }) {
 }
 
 const validName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const englishBoundary = /\b(?:(?:do not|don['\u{2019}]t|never) use(?: this skill)?|not (?:for|when|intended for|suitable for|applicable to)|avoid using|does not apply to|exclud(?:es?|ing))\b/u;
-// Chinese equivalents of "not applicable", "not for", "unsupported" and "do not use".
-const chineseBoundary = /\u{4e0d}(?:\u{9002}\u{7528}\u{4e8e}?|\u{7528}\u{4e8e}|\u{652f}\u{6301})|(?:\u{4e0d}[\u{8981}\u{5e94}]|\u{8bf7}?\u{52ff})\u{4f7f}?\u{7528}\u{4e8e}?/u;
-const boundary = new RegExp(`${englishBoundary.source}|${chineseBoundary.source}|\u{6392}\u{9664}`, 'iu');
-const conditionalSkip = /\bskip (?:only )?when\s+\S/i;
+const negativeAction = /(?:do not|don['’]t|never) (?:use|trigger|activate)(?: (?:this|the) skill)?/u;
+const condition = String.raw`\b(?:${negativeAction.source}|skip(?: only)?|not(?: applicable)?|avoid using) (?:when(?:ever)?|if|unless)\b`;
+const exclusion = String.raw`\b(?:${negativeAction.source}(?: for)?|not (?:for|intended for|suitable for|applicable to)|avoid using|does not apply to|exclud(?:es?|ing))\b`;
+const zhCondition = /以下(?:情况|场景)(?:下)?不(?:触发|适用)|当[^，,]*?时[，,]?\s*不(?:要|应)?(?:触发|使用|激活)|不(?:应|要)在[^，,]*?(?:使用|触发|激活)/u;
+const zhExclusion = /不(?:适用于?|用于|支持)|(?:不[要应]|请?勿)(?:使?用于?|触发|激活)|排除/u;
+// Match the earliest boundary; at the same position 'do not trigger when' beats 'do not trigger'.
+const boundary = new RegExp(`(?<conditional>${condition}|${zhCondition.source})|${exclusion}|${zhExclusion.source}`, 'iu');
 const trigger = /\b(?:when(?:ever)?|if|for|trigger(?:s|ed|ing)?|use(?: this skill)? to)\b[\s:]+\S/i;
 const action = /\b(?:use|(?:analy[sz]e|build|check|convert|create|debug|detect|draft|extract|fix|format|generate|parse|run|summarize|test|update|validate|write)s?|[a-z]{3,}ing)\b/i;
 const directTask = /\b(?:audit(?:s|ing)?|review(?:s|ing)?|migrat(?:e|es|ing))\s+[\p{L}\p{N}]/iu;
 // Chinese trigger phrases and task verbs do not require word boundaries.
 const chineseIntent = /\u{5f53}.+\u{65f6}|\u{7528}\u{4e8e}|\u{89e6}\u{53d1}|\u{5ba1}[\u{67e5}\u{8ba1}]|\u{8fc1}\u{79fb}/u;
 
-// Preserve exclusions for scoring, but never index them as positive keywords.
+// A mention cannot establish that a condition holds. Only explicit lists are keyword vetoes.
 export function splitTriggerText(description) {
   const positive = [];
   const exclusions = [];
-  const sentences = description.split(/\.(?=\s|$)|[!?;\n\u{3002}\u{ff01}\u{ff1f}\u{ff1b}]/u);
-  for (const sentence of sentences) {
-    const skip = conditionalSkip.exec(sentence);
+  const conditions = [];
+  // Keep alternatives such as "SKIP when ...; OR ..." inside the same condition.
+  const sentences = description.split(/\.(?=\s|$)|[!?。！？]|[;\n；](?!\s*(?:or\b|或))/iu);
+  for (const part of sentences) {
+    const sentence = part.trim().replace(/\s+/gu, ' ');
     const match = boundary.exec(sentence);
-    // Conditional prose is not a keyword veto: mentioning an excluded provider
-    // does not establish that the user is actually working on that provider.
-    if (skip && (!match || skip.index < match.index)) {
-      positive.push(sentence.slice(0, skip.index));
-      continue;
+    const prefix = match ? sentence.slice(0, match.index).trim() : sentence;
+    if (prefix) positive.push(prefix);
+    if (!match) continue;
+    if (match.groups.conditional) {
+      conditions.push(sentence.slice(match.index));
+    } else {
+      const excluded = sentence.slice(match.index + match[0].length);
+      exclusions.push(...excluded.split(/\b(?:or|and)\b|[,/，、]/iu).map(s => s.trim()).filter(Boolean));
     }
-    if (!match) {
-      positive.push(sentence);
-      continue;
-    }
-    positive.push(sentence.slice(0, match.index));
-    const excluded = sentence.slice(match.index + match[0].length);
-    exclusions.push(...excluded.split(/\b(?:or|and)\b|[,/\u{ff0c}\u{3001}]/iu));
   }
-  return { positive: positive.join(' ').trim(), exclusions };
+  return { positive: positive.join(' '), exclusions, conditions };
 }
 
-function hasTriggerIntent(description) {
-  const { positive } = splitTriggerText(description);
+function hasTriggerIntent(positive) {
   return directTask.test(positive) || chineseIntent.test(positive) || (trigger.test(positive) && action.test(positive));
 }
 
@@ -142,17 +141,17 @@ export function lintSkill(skill, { multiSkill = false, duplicate = false } = {})
   }
 
   if (typeof description === 'string' && description.trim()) {
-    const text = description.trim().replace(/\s+/gu, ' ');
+    const { positive, exclusions, conditions } = splitTriggerText(description);
     const length = [...description.trim()].length;
     if (length > 1024) {
       report('description-length', 'error', `Expected 1-1024 characters in description, found ${length}.`, descriptionLine);
     } else if (length < 60) {
       report('description-length', 'warn', `Description has ${length} characters. Aim for at least 60.`, descriptionLine);
     }
-    if (!hasTriggerIntent(text)) {
+    if (!hasTriggerIntent(positive)) {
       report('description-trigger-clarity', 'warn', 'Describe the task and when to trigger it. Try "Use when the user asks to ...".', descriptionLine);
     }
-    if (multiSkill && !boundary.test(text) && !conditionalSkip.test(text)) {
+    if (multiSkill && !exclusions.length && !conditions.length) {
       report(boundaryAdvisory, 'warn', 'No explicit exclusion wording detected in the description. Consider clarifying where skills overlap.', descriptionLine);
     }
   }

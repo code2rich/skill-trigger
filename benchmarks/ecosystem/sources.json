@@ -1,0 +1,12 @@
+{
+  "openai/skills": {"commit":"49f948faa9258a0c61caceaf225e179651397431","sets":{"codex":"skills/.curated","codex-system":"skills/.system"}},
+  "anthropics/skills": {"commit":"c82f95bc9d46711013adb11f692bcd915f559ce0","sets":{"claude":"skills"}},
+  "google-gemini/gemini-skills": {"commit":"c53e38d4c8bbe2e0b09985a453f5bf79eb405381","sets":{"gemini":"skills"}},
+  "vercel-labs/agent-skills": {"commit":"18e8440f8e9eebe072fe1617bf19af957e942a97","sets":{"vercel":"skills"}},
+  "obra/superpowers": {"commit":"522986dabe61efd8bee711a6ffe30df679cf6195","sets":{"superpowers":"skills"}},
+  "mattpocock/skills": {"commit":"4cf254eb8ad1036500595515332f8b3030c25cce","sets":{"matt":"skills"}},
+  "remotion-dev/skills": {"commit":"5aa7ec5dea3e3f8dcb97345393b05a4f43648e1a","sets":{"remotion":"skills"}},
+  "microsoft/azure-skills": {"commit":"ca66c8f7540fb71ab970dd0094551dee43453e47","sets":{"azure":"skills"}},
+  "huggingface/skills": {"commit":"b6c2970abe68217cdca8236c92c1cb82cbb1b0c7","sets":{"hf":"skills"}},
+  "googleworkspace/cli": {"commit":"a03c82b813732736e64d62910fd98f48b01a40c7","sets":{"workspace":"skills"}}
+}

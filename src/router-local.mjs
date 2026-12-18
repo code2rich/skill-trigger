@@ -87,11 +87,15 @@ function indexSkill({ name, description }) {
   return {
     name, tf, title: new Set(title), length: title.length + terms.length,
     phrases: new Set([...bigrams(title), ...bigrams(terms)]),
-    exclusions: exclusions.map(text => new Set(tokenize(text))).filter(set => set.size),
+    exclusions: exclusions.map(text => ({ text, terms: new Set(tokenize(text)) })).filter(e => e.terms.size),
   };
 }
 
-export function createLocalRouter(catalog, { threshold } = {}) {
+function byScore(a, b) {
+  return b.score - a.score || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+}
+
+export function createLocalRouter(catalog, { threshold, explain = false } = {}) {
   const docs = catalog.map(indexSkill);
   const df = new Map();
   for (const doc of docs) {
@@ -113,16 +117,19 @@ export function createLocalRouter(catalog, { threshold } = {}) {
   }
 
   function route(prompt) {
-    const tokens = tokenize(taskText(prompt));
+    const words = keywords(taskText(prompt));
+    const tokens = words.map(stem);
     const query = new Set(tokens);
     const phrases = new Set(bigrams(tokens));
+    const candidates = explain ? [] : null;
     // A literal skill command can name a stopword without making it a keyword in ordinary prose.
     const command = prompt.trim().toLowerCase();
     const invoked = command.startsWith('/') ? command.slice(1).split(/\s/, 1)[0]
       : /^(?:use|run|invoke)\s+([a-z0-9-]+)[.!?]?$/.exec(command)?.[1];
     let best;
     for (const doc of docs) {
-      let score = doc.name === invoked ? 2 * unit : 0;
+      const invocationBonus = doc.name === invoked ? 2 * unit : 0;
+      let score = invocationBonus;
       let hits = 0;
       for (const term of query) {
         const weight = doc.tf.get(term);
@@ -131,20 +138,32 @@ export function createLocalRouter(catalog, { threshold } = {}) {
         hits++;
       }
       if (!score) continue;
-      const phraseHits = intersectionSize(phrases, doc.phrases);
+      const termScore = score - invocationBonus;
+      const phraseUnits = 1.25 * intersectionSize(phrases, doc.phrases);
       const nameHits = intersectionSize(doc.title, query);
-      const fullName = nameHits && nameHits === doc.title.size;
-      score += unit * (1.25 * phraseHits + (fullName ? 2 : 0));
+      const nameUnits = nameHits && nameHits === doc.title.size ? 2 : 0;
+      score += unit * (phraseUnits + nameUnits);
       // Keep full weight when the description covers at least half the query.
-      if (!nameHits && doc.name !== invoked) score *= Math.min(1, 2 * hits / query.size);
+      const coverage = nameHits || invocationBonus ? 1 : Math.min(1, 2 * hits / query.size);
+      score *= coverage;
       // A complete exclusion vetoes even an exact name match. Partial matches cost less.
-      let penalty = 0;
-      for (const excluded of doc.exclusions) {
-        penalty = Math.max(penalty, intersectionSize(excluded, query) / excluded.size);
+      let overlap = 0, exclusion = null;
+      for (const { terms, text } of doc.exclusions) {
+        const fraction = intersectionSize(terms, query) / terms.size;
+        if (fraction > overlap) {
+          overlap = fraction;
+          exclusion = text;
+        }
       }
-      score *= 1 - penalty ** 2;
-      if (!best || score > best.score || (score === best.score && doc.name < best.name)) {
-        best = { name: doc.name, score, penalty };
+      const penalty = overlap ** 2;
+      const candidate = { name: doc.name, score: score * (1 - penalty), penalty };
+      if (!best || byScore(candidate, best) < 0) best = candidate;
+      if (candidates) {
+        // Show the user's words, not the stemmer's internal keys. Never use labels to score.
+        const matchedTerms = [...new Set(words.filter((_, i) => doc.tf.has(tokens[i])))];
+        candidates.push({ ...candidate, matchedTerms, termScore, invocationBonus, nameBonus: unit * nameUnits,
+          nameOnly: Boolean(nameUnits && !invocationBonus && hits === nameHits),
+          phraseBonus: unit * phraseUnits, coverage, scoreBeforeExclusion: score, exclusion });
       }
     }
     const score = best?.score ?? 0;
@@ -152,7 +171,9 @@ export function createLocalRouter(catalog, { threshold } = {}) {
     const reason = best
       ? `Top match: ${best.name} (${score.toFixed(3)} vs. ${cutoff.toFixed(3)} cutoff${best.penalty ? ', exclusion applied' : ''}).`
       : 'No matching terms.';
-    return { selectedSkill, score, reason };
+    const decision = { selectedSkill, score, reason };
+    if (candidates) decision.candidates = candidates.sort(byScore);
+    return decision;
   }
   return { route, threshold: cutoff };
 }

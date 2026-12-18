@@ -4,6 +4,8 @@ skill-trigger is a zero-dependency Node.js CLI that validates SKILL.md files aga
 
 [![skill-trigger](https://img.shields.io/badge/skill--trigger-Local%20routing%3A%20100%25-0969da)](https://github.com/fonecc/skill-trigger) · [Sample skills](./test/fixtures/skills) · [12 test prompts](./test/fixtures/skills/evals/trigger-cases.json) · [Simplified Chinese](./README.zh-CN.md)
 
+Routing eligible: 3/3
+
 **Local routing** · Accuracy: 12/12 (100.0%) · Precision: 100.0% · Recall: 100.0% · F1: 100.0% · FPR: 0.0%
 
 | Skill | Lint | Est. Always-On | Est. Body | Budget Grade | Recall | FPR |
@@ -27,7 +29,24 @@ npx @fonecc/skill-trigger ./skills --update-readme README.md
 
 Prefer a global install? Run `npm install -g @fonecc/skill-trigger`, then `skill-trigger ./skills`.
 
-`init` writes two positive and two negative prompts per skill to `skills/evals/trigger-cases.json`. Replace the templates with real requests, then rerun the first command. Only `init --force` overwrites cases.
+`init` writes two positive and two negative prompts per skill to `skills/evals/trigger-cases.json`. Replace the templates with real requests. Only `init --force` overwrites cases.
+
+**Check the catalog first.** `Routing eligible: X/Y` counts the files that can participate in routing out of all discovered skills, even without eval cases. JSON exposes `discovery.discovered`, `discovery.eligible` and `discovery.blocked`. Each blocked file counts once, in priority order `duplicate-name`, `name-format`, `frontmatter-valid`. All its lint findings remain in `skills[].errors`. Duplicates are all excluded; scan independent distributions separately. Other lint errors (e.g. description too long) do not automatically remove a candidate.
+
+**Explain a failed local case:** `npx @fonecc/skill-trigger ./skills --explain`
+
+Each case tests one **primary skill** or `NONE`, not a sequence of agent actions. For a cross-format request, decide which skill you expect to be primary. `--explain` shows the two highest-scoring candidates and the expected skill even if it ranked lower or didn't match. Check the matching words, name and phrase bonuses, coverage discount, exclusion penalty and cutoff before changing a description. This explains the local simulation, not a client's internal routing.
+
+Failures are classified as `FALSE_TRIGGER` (expected none), `WRONG_SKILL` (another skill selected), or, if nothing was selected, `NO_MATCH`, `BELOW_THRESHOLD` or `EXCLUDED`. Terminal and Markdown reports include suggestions. JSON puts the details in `evaluation.collisions[].explanation`; `penalty` is the fraction deducted and `expectedRank` is null for an unranked target or `NONE`. Reports written to a README never include the explanations. The flag requires a local check, not `init` or `--mode llm`.
+
+`evaluation.collisions[].blockedBy` identifies a known but ineligible target, even if another skill won. It still counts as a failed case; an unknown label is a case-file error. `--explain` keeps the failure code and adds `explanation.signals` for diagnostics that can coexist:
+
+- `NOT_IN_CATALOG` (also `DUPLICATE_NAME` for a name conflict): resolve eligibility before editing the trigger wording.
+- `LANGUAGE_MISMATCH`: no positive match for the target, and one side uses only Han letters while the other uses only Latin letters. This is a script hint, not language detection. Local matching does not translate.
+- `AMBIGUOUS_MATCH`: both leading scores are positive and clear the cutoff, and the gap is at most 5% of the winner's score. Exact ties are resolved by skill name.
+- `NAME_ONLY_MATCH`: the complete normalized name matched without an explicit invocation, and no additional task terms matched.
+
+Signals never change ranking, accuracy, or exit status.
 
 **Share the result.** Put these markers in your README. The last command updates only the block between them. It checks `skills/README.md` first, then the project README. No markers? It prints a block to paste instead.
 
@@ -60,7 +79,7 @@ Each prompt selects one skill or none. Use a JSON array or wrap it in `{"cases":
 
 `expectedSkills` also accepts `[]` for no match or `["code-review"]` for a single target. `shouldActivate` refers only to the named `skill`: `false` can still mean another skill should fire.
 
-- **Local:** BM25 ranks names and descriptions, including mixed English and Chinese. It discounts incidental matches and ignores work marked out of scope. `Not for ...` excludes tasks. `--threshold` sets the minimum score. Description overlap above 0.45 Jaccard warns even without cases.
+- **Local:** BM25 ranks names and descriptions, including mixed English and Chinese. It discounts incidental matches and ignores work marked out of scope. Lists like `Not for ...` or `Do not trigger for ...` penalize matches; a full match vetoes a candidate. Conditions like `Do not trigger when ...` and `Skip if ...` are neither positive keywords nor keyword vetoes. The local router does not evaluate those conditions. `--threshold` sets the minimum score. Description overlap above 0.45 Jaccard warns even without cases.
 - **LLM:** Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY`, or use `--mode llm --provider cli --cmd "claude -p"`. Only names, descriptions and the prompt go to the router. Override with `--model` or use `OPENAI_BASE_URL` for compatible APIs.
 - **Output:** `--format json` for CI, `--format markdown --badge` for a report, `NO_COLOR=1` for plain text. README updates omit prompts and diagnostics.
 - **Reproduce the example:** `node bin/skill-trigger.mjs test/fixtures/skills --format markdown --badge` from this checkout.
@@ -80,13 +99,14 @@ Each prompt selects one skill or none. Use a JSON array or wrap it in `{"cases":
 | `body-length` | Warn at 500 lines or more. |
 | `duplicate-name` | Each skill name must be unique. |
 
+Frontmatter uses a zero-dependency YAML subset, not a general YAML loader. It supports nested mappings, block lists (including mapping items), single-line lists of scalars, quoted strings, plain text folded across indented lines, and `|`/`>` blocks. `name` and `description` still require strings. Quote values containing `: ` or use a block for prose.
+
 | Token grade | A | B | C | D |
 | --- | ---: | ---: | ---: | ---: |
 | Always-on: name + description | ≤120 | ≤200 | ≤300 | >300 |
 | Body: loaded on trigger | ≤2,500 | ≤4,500 | ≤7,000 | >7,000 |
-| Efficiency | 100% | 75% | 50% | 25% |
 
-The worse grade wins. On-demand `references/` do not count. Lint, budget estimates, and routing metrics are reported separately. Routing is not evaluated without cases. Local and LLM router metrics do not measure native Skill activation.
+The worse of the two grades determines the estimated budget grade, not skill quality. On-demand `references/` do not count toward it. Lint, budget estimates, and routing metrics are reported separately. Routing is not evaluated without cases. Local and LLM router metrics do not measure native Skill activation.
 
 JSON reports no longer have a project-level `score` or `grade`; use `skills[].grade` for the estimated budget and `evaluation` for routing metrics.
 

@@ -1,0 +1,73 @@
+{
+  "shared": [
+    [{"codex":"openai-docs","codex-system":"openai-docs"},"Find the official OpenAI docs on streaming responses and cite the source.","查找 OpenAI 关于流式响应的官方文档并引用来源。"],
+    [{"codex":"pdf","claude":"pdf"},"Create a PDF of the invoice and check the page layout.","把发票做成 PDF 并检查页面布局。"],
+    [{"codex-system":"skill-creator","claude":"skill-creator"},"Create a new reusable skill for our editorial workflow.","为我们的编辑流程创建一个可复用的新技能。"],
+    [{"codex":"vercel-deploy","vercel":"deploy-to-vercel"},"Deploy the app to Vercel and give me a preview link.","把应用部署到 Vercel 并给我预览链接。"],
+    [{"codex":"vercel-deploy","vercel":"deploy-to-vercel"},"I need a Vercel deployment for this website.","我需要给这个网站做一次 Vercel 部署。"]
+  ],
+  "names": {
+    "mention": [
+      ["codex", null, "How is Figma pronounced?"],
+      ["claude", null, "PDF 这一缩写最早出现在哪一年？"],
+      ["matt", null, "Can PR mean public relations in a job title?"],
+      ["codex", null, "Is a linear equation always a straight line?"],
+      ["codex", null, "Is the word sentry usually a noun?"],
+      ["matt", null, "TDD 这个缩写有哪些含义？"]
+    ],
+    "invocation": [
+      ["codex", "figma", "Invoke figma."],
+      ["claude", "pdf", "/pdf 提取第二页的表格"],
+      ["matt", "pr", "/pr Summarize the changes to the cache."],
+      ["codex", "linear", "Run linear."],
+      ["codex", "sentry", "/sentry Show the latest events."],
+      ["matt", "tdd", "Use tdd."]
+    ],
+    "action": [
+      ["codex", "figma", "Fetch the design context and assets from this Figma URL."],
+      ["claude", "pdf", "合并这两份 PDF，保留原来的页码。"],
+      ["matt", "pr", "Write a PR body about the caching changes."],
+      ["codex", "linear", "Update the issue status in Linear to done."],
+      ["codex", "sentry", "Inspect recent Sentry issues for production errors."],
+      ["matt", "tdd", "用 TDD 实现这个日期解析器。"]
+    ],
+    "background": [
+      ["codex", "transcribe", "录音讨论的是 Figma，请把发言转录成文字。"],
+      ["claude", "pptx", "The PDF is only a reference. Add speaker notes to the attached slide deck."],
+      ["matt", "to-spec", "The PR was just an example. Turn this conversation into a spec for our issue tracker."],
+      ["codex", "gh-fix-ci", "I linked the Linear ticket yesterday. Repair the failing GitHub Actions checks."],
+      ["codex", "screenshot", "I have the Sentry page open. Take a screenshot of the entire desktop."],
+      ["matt", "retro", "We discussed TDD today. Lead a retrospective on our coding session."]
+    ],
+    "sharedTerms": [
+      ["codex", "figma-create-design-system-rules", "Generate project-specific Figma design system rules for this repo."],
+      ["codex", "playwright-interactive", "Use Playwright for persistent interactive Electron debugging via js_repl."],
+      ["workspace", "gws-gmail-reply-all", "In Gmail, reply to all recipients of this message."],
+      ["workspace", "gws-drive-upload", "Upload the new logo file to Google Drive with automatic metadata."],
+      ["gemini", "gemini-live-api-dev", "Stream bidirectional audio to the Gemini Live API over WebSocket."],
+      ["azure", "azure-resource-visualizer", "Visualize my Azure resource group as a resource dependency diagram in Mermaid."]
+    ]
+  },
+  "workspace": [
+    ["gws-calendar-agenda","Show tomorrow's events across all my Google calendars.","列出我所有 Google 日历中明天的活动。"],
+    ["gws-calendar-insert","Create a calendar event for a dentist appointment next Tuesday.","在日历里添加下周二看牙的预约。"],
+    ["gws-chat-send","Send a message to our Google Chat space about lunch.","往我们的 Google Chat 群里发一条午餐消息。"],
+    ["gws-docs-write","Append these notes to the end of the Google Docs document.","把这些笔记追加到 Google Docs 文档末尾。"],
+    ["gws-drive-upload","Upload this file to my Google Drive.","把这个文件上传到我的 Google 云端硬盘。"],
+    ["gws-gmail-forward","Forward this Gmail message to a new recipient.","把这封 Gmail 邮件转发给一个新收件人。"],
+    ["gws-gmail-read","Read the headers of this Gmail message.","读取这封 Gmail 邮件的邮件头。"],
+    ["gws-gmail-reply","Reply to just the sender of this Gmail message.","这封 Gmail 邮件只回复给发件人。"],
+    ["gws-gmail-reply-all","Reply to all participants in this Gmail thread.","在这条 Gmail 会话里回复所有人。"],
+    ["gws-gmail-send","Send a new email via Gmail to the catering team.","通过 Gmail 给餐饮团队发一封新邮件。"],
+    ["gws-gmail-triage","Give me a summary of unread messages in my Gmail inbox.","汇总我 Gmail 收件箱中的未读邮件。"],
+    ["gws-gmail-watch","Stream incoming Gmail emails as NDJSON.","用 NDJSON 流式输出新收到的 Gmail 邮件。"],
+    ["gws-sheets-append","Append a row with today's expenses to my Google Sheets spreadsheet.","在 Google Sheets 表格里追加一行今天的开销。"],
+    ["gws-sheets-read","Read the values in cells A1 to D8 of this Google Sheets spreadsheet.","读取这个 Google Sheets 表格中 A1 到 D8 的值。"],
+    ["recipe-backup-sheet-as-csv","Export the Google spreadsheet as CSV for a local backup.","把这份 Google 电子表格导出成 CSV 做本地备份。"],
+    ["recipe-compare-sheet-tabs","Compare these two Google Sheets tabs and list their differences.","比较这两个 Google Sheets 标签页并列出不同。"],
+    ["recipe-create-events-from-sheet","Create one Google Calendar entry per row of this spreadsheet.","按电子表格的每一行创建一条 Google 日历活动。"],
+    ["recipe-generate-report-from-sheet","Turn the data in this Google Sheet into a formatted Google Docs report.","用这张 Google 表格里的数据生成排好版的 Google Docs 报告。"],
+    ["recipe-save-email-attachments","Save the attachments from these Gmail messages to my Google Drive folder.","把这些 Gmail 邮件中的附件存入我的 Google 云端硬盘文件夹。"],
+    ["recipe-sync-contacts-to-sheet","Export my Google Contacts directory to a spreadsheet.","把我的 Google 通讯录导出到电子表格。"]
+  ]
+}

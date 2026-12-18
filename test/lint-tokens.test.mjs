@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { discoverSkills, readSkill } from '../src/discover.mjs';
-import { auditTokens, estimateTokens, gradeTokens, lintSkill, lintSkills } from '../src/lint-tokens.mjs';
+import { auditTokens, estimateTokens, gradeTokens, lintSkill, lintSkills, splitTriggerText } from '../src/lint-tokens.mjs';
 
 const validDescription = 'Review incoming patches when a contributor asks for feedback on a code change.';
 const han = '\u{4e2d}\u{6587}';
@@ -55,6 +55,9 @@ test('frontmatter-valid reports parse errors at their source and requires both s
     '# Just Markdown', '---\nname: review', `---\ndescription: ${validDescription}\n---`,
     '---\nname: review\n---', '---\nname: review\ndescription: ""\n---',
     '---\nname: review\ndescription:\n  nested: value\n---',
+    '---\nname: review\ndescription:\n  - not prose\n---',
+    '---\nname: review\ndescription: [not, prose]\n---',
+    `---\nname:\n  - review\ndescription: ${validDescription}\n---`,
   ]) {
     const results = rule(skillAt(root, { source }), 'frontmatter-valid');
     assert.equal(results.length, 1, source);
@@ -121,6 +124,29 @@ test('description-negative-boundary applies only in multi-skill projects and rec
     assert.deepEqual(first.warnings.map(f => [f.ruleId, f.severity]), [['description-negative-boundary', 'warn']]);
     assert.deepEqual(second.warnings, [], exclusion);
   }
+});
+
+test('conditional exclusions are recognized but neither indexed nor split into keyword vetoes', t => {
+  const root = project(t);
+  for (const condition of [
+    'Do NOT trigger when the primary deliverable is a Word document, HTML report, or Python script',
+    'Do not activate when the request mentions payroll', 'Never trigger if there is a deadline',
+    'Skip if the task involves invoicing', 'Not applicable when exporting a database',
+    'SKIP only when another provider is named; OR a dependency check finds another provider',
+    'Do not activate if the user asks for a receipt;\nOR the input is a contract',
+    'Do not use this skill when updating a legacy project',
+    '以下情况不触发：财务报表', '当交付物是报表时，不要触发', '不应在审计场景中使用', '以下情况不适用：付款',
+  ]) {
+    const description = `Only use when checking imports. ${condition}. Review migrations.`;
+    const { positive, exclusions } = splitTriggerText(description);
+    assert.equal(positive, 'Only use when checking imports Review migrations', condition);
+    assert.deepEqual(exclusions, [], condition);
+    const skill = skillAt(root, { description: JSON.stringify(description) });
+    assert.deepEqual(skill.errors, []);
+    assert.deepEqual(rule(skill, 'description-negative-boundary', { multiSkill: true }), [], condition);
+  }
+  const positiveOnly = skillAt(root, { description: 'Only use when reviewing changes to the scheduled import pipeline.' });
+  assert.equal(rule(positiveOnly, 'description-negative-boundary', { multiSkill: true }).length, 1);
 });
 
 test('broken-relative-links resolves URLs relative to the skill and reports each missing path once', t => {

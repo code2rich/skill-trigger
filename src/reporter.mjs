@@ -31,6 +31,17 @@ function skillRows({ skills, evaluation }) {
   });
 }
 
+function discoveryParts({ discovery }, showReasons = true) {
+  const { eligible, discovered, blocked } = discovery;
+  const parts = [`Routing eligible: ${eligible}/${discovered}`];
+  if (showReasons) {
+    for (const [id, label] of [['frontmatter-valid', 'frontmatter'], ['name-format', 'name format'], ['duplicate-name', 'duplicate name']]) {
+      if (blocked[id]) parts.push(`Blocked by ${label}: ${blocked[id]}`);
+    }
+  }
+  return parts;
+}
+
 function metrics(evaluation) {
   const { passed, total, accuracy, precision, recall, f1, fpr } = evaluation;
   return [`Accuracy: ${passed}/${total} (${percent(accuracy)})`, `Precision: ${percent(precision)}`,
@@ -65,7 +76,8 @@ function diagnostics(report, root) {
   return issues.map(oneLine);
 }
 
-function suggestion({ expectedSkill, actualSkill, reason }) {
+function suggestion({ expectedSkill, actualSkill, reason, blockedBy }) {
+  if (blockedBy) return `${expectedSkill} is not in the routing catalog. Resolve ${blockedBy} first.`;
   if (expectedSkill === 'NONE') return `Add a "Not for ..." clause to ${actualSkill} for this request.`;
   if (actualSkill === 'NONE') {
     return reason.includes('exclusion applied')
@@ -73,6 +85,25 @@ function suggestion({ expectedSkill, actualSkill, reason }) {
       : `Add this prompt's task and keywords to the description of ${expectedSkill}.`;
   }
   return `Name this task in ${expectedSkill} and explicitly exclude it from ${actualSkill}.`;
+}
+
+function explanationLines({ expectedSkill, blockedBy, explanation }) {
+  const { candidates, threshold, expectedRank, topGap, suggestion } = explanation;
+  const lines = [`Cutoff: ${threshold.toFixed(3)}` + (topGap === null ? '' : ` | Top two gap: ${topGap.toFixed(3)}`)];
+  for (const c of candidates) {
+    const label = `#${c.rank} ${c.name}${c.rank === expectedRank ? ' (expected)' : ''}`;
+    const parts = [`${label}: ${c.score.toFixed(3)}`, `terms: ${c.matchedTerms.join(', ') || 'none'}`];
+    if (c.invocationBonus) parts.push(`invocation +${c.invocationBonus.toFixed(3)}`);
+    if (c.nameBonus) parts.push(`name +${c.nameBonus.toFixed(3)}`);
+    if (c.phraseBonus) parts.push(`phrase +${c.phraseBonus.toFixed(3)}`);
+    if (c.coverage < 1) parts.push(`coverage x${c.coverage.toFixed(2)}`);
+    if (c.exclusion) parts.push(`exclusion "${c.exclusion}" -${percent(c.penalty)}`);
+    lines.push(parts.join(' | '));
+  }
+  if (blockedBy) lines.push(`${expectedSkill} (expected): not in routing catalog (${blockedBy})`);
+  else if (expectedSkill !== 'NONE' && !expectedRank) lines.push(`${expectedSkill} (expected): unranked`);
+  lines.push(`Suggestion: ${suggestion}`);
+  return lines;
 }
 
 function displayWidth(value) {
@@ -153,6 +184,7 @@ function terminal(report, root) {
   const available = process.stdout.columns || Number(process.env.COLUMNS) || Infinity;
   const lines = [summaryLine([paint('1;36', 'skill-trigger'), `Skills: ${skills.length}`, routingLabel(evaluation),
     `Mode: ${oneLine(report.mode)}`, `${report.durationMs} ms`], available)];
+  lines.push(summaryLine(discoveryParts(report), available));
   if (evaluation) lines.push(summaryLine(metrics(evaluation), available, '  '));
   else lines.push(report.hint);
   const references = skills.reduce((sum, s) => sum + s.referenceTokens, 0);
@@ -169,7 +201,12 @@ function terminal(report, root) {
     if (collisions.length) lines.push(`  ${paint(1, 'Collision matrix')} (${collisions.length})`);
     for (const c of collisions) {
       lines.push(`  ${paint(31, oneLine(c.id))}  Expected: ${oneLine(c.expectedSkill)}  |  Actual: ${oneLine(c.actualSkill)}  |  ${oneLine(c.prompt)}`);
-      lines.push(`    Fix: ${oneLine(suggestion(c))}`);
+      if (c.explanation) {
+        const tags = [c.explanation.code, ...c.explanation.signals].map(tag => `[${tag}]`).join(' ');
+        lines.push(`    ${tags}`, ...explanationLines(c).map(line => `      ${oneLine(line)}`));
+      } else {
+        lines.push(`    Fix: ${oneLine(suggestion(c))}`);
+      }
     }
   }
   if (readme) lines.push('', readme.message);
@@ -203,6 +240,12 @@ function markdownDetails(report, root) {
       collisions.map(c => [c.id, c.expectedSkill, c.actualSkill, c.prompt])));
     parts.push(markdownTable(['Skill', 'TP', 'FP', 'FN', 'Precision', 'Recall'],
       report.evaluation.perSkill.map(s => [s.name, s.tp, s.fp, s.fn, percent(s.precision), percent(s.recall)])));
+    for (const c of collisions) {
+      if (!c.explanation) continue;
+      const tags = [c.explanation.code, ...c.explanation.signals].map(tag => `\`${tag}\``).join(' · ');
+      parts.push(`**${escapeMarkdown(c.id)}** · ${tags}`,
+        explanationLines(c).map(line => `- ${escapeMarkdown(line)}`).join('\n'));
+    }
   }
   return [...parts, '</details>'].join('\n\n');
 }
@@ -216,6 +259,7 @@ function scorecard(report, details = '') {
     `${count} case${count === 1 ? '' : 's'}`];
   return [
     `## skill-trigger ${report.badge ?? badgeFor(report)}`,
+    discoveryParts(report, Boolean(details)).join(separator),
     summary.join(separator),
     markdownTable(columns, skillRows(report)),
     details,

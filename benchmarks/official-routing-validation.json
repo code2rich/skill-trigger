@@ -1,0 +1,66 @@
+[
+  {
+    "prompt": "I have a Word document as source material; create a PowerPoint presentation for the board.",
+    "expectedSkill": "pptx"
+  },
+  {
+    "prompt": "I have a PDF as reference; build an Excel workbook with a pivot table.",
+    "expectedSkill": "xlsx"
+  },
+  {
+    "prompt": "I have an Excel spreadsheet as input; draft a Word document with the findings.",
+    "expectedSkill": "docx"
+  },
+  {
+    "prompt": "I have a slide deck as background; extract the highlighted passages from the attached PDF.",
+    "expectedSkill": "pdf"
+  },
+  {
+    "prompt": "I have a PDF as source material; extract its tables into CSV.",
+    "expectedSkill": "pdf"
+  },
+  {
+    "prompt": "I have a PowerPoint as input; revise its slides and keep the theme.",
+    "expectedSkill": "pptx"
+  },
+  {
+    "prompt": "I have an Excel file as background; what is the capital of Norway?",
+    "expectedSkill": null
+  },
+  {
+    "prompt": "I have a PDF as reference; what time is it in Tokyo?",
+    "expectedSkill": null
+  },
+  {
+    "prompt": "Using the attached Word document as source, create an editable PowerPoint deck.",
+    "expectedSkill": "pptx"
+  },
+  {
+    "prompt": "Use the PDF as source and deliver an Excel workbook with charts.",
+    "expectedSkill": "xlsx"
+  },
+  {
+    "prompt": "把这份 PDF 当作素材，做一份可编辑的 PowerPoint 幻灯片。",
+    "expectedSkill": "pptx"
+  },
+  {
+    "prompt": "Extract comments from this Word document without creating a presentation.",
+    "expectedSkill": "docx"
+  },
+  {
+    "prompt": "Generate a looping GIF for a Slack announcement.",
+    "expectedSkill": "slack-gif-creator"
+  },
+  {
+    "prompt": "Explain how to convert Celsius to Fahrenheit.",
+    "expectedSkill": null
+  },
+  {
+    "prompt": "What does PDF stand for? No file operation is needed.",
+    "expectedSkill": null
+  },
+  {
+    "prompt": "Write a recipe for lentil soup.",
+    "expectedSkill": null
+  }
+]

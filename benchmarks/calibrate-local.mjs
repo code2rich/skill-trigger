@@ -4,10 +4,15 @@ import { lintSkills } from '../src/lint-tokens.mjs';
 import { evaluate } from '../src/evaluator.mjs';
 import { readCases } from '../src/evals.mjs';
 
-const [skillsDir, casesFile = fileURLToPath(new URL('./official-routing-cases.json', import.meta.url))] = process.argv.slice(2);
-if (!skillsDir) throw new Error('Usage: node benchmarks/calibrate-local.mjs <skills-dir> [cases.json]');
+const args = process.argv.slice(2);
+const sourceFilter = args.includes('--source-filter');
+const [skillsDir, casesFile = fileURLToPath(new URL('./official-routing-cases.json', import.meta.url))] = args.filter(arg => arg !== '--source-filter');
+if (!skillsDir) throw new Error('Usage: node benchmarks/calibrate-local.mjs <skills-dir> [cases.json] [--source-filter]');
 const skills = lintSkills(discoverSkills(skillsDir));
-const cases = readCases(casesFile);
+// Benchmark-only: preserve source-bound operations such as extracting or revising.
+const sourceClause = /^I have (?:an? |the )?[^;,\n]+? as (?:source material|background|input|reference)[;,]\s*(?=(?:deliver|create|build|draft|produce|make|generate)\b)/i;
+const original = readCases(casesFile);
+const cases = sourceFilter ? original.map(sample => ({ ...sample, prompt: sample.prompt.replace(sourceClause, '') })) : original;
 if (!cases.length) throw new Error('Calibration requires labeled cases.');
 const baseline = await evaluate(skills, cases);
 const rows = [];

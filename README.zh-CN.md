@@ -4,6 +4,8 @@ skill-trigger 是一款零依赖的 Node.js 命令行工具，按 Agent Skills �
 
 [![skill-trigger](https://img.shields.io/badge/skill--trigger-Local%20routing%3A%20100%25-0969da)](https://github.com/fonecc/skill-trigger) · [示例 Skill](./test/fixtures/skills) · [12 条评测用例](./test/fixtures/skills/evals/trigger-cases.json) · [English](./README.md)
 
+Routing eligible: 3/3
+
 **Local routing** · Accuracy: 12/12 (100.0%) · Precision: 100.0% · Recall: 100.0% · F1: 100.0% · FPR: 0.0%
 
 | Skill | Lint | Est. Always-On | Est. Body | Budget Grade | Recall | FPR |
@@ -27,7 +29,24 @@ npx @fonecc/skill-trigger ./skills --update-readme README.md
 
 如需全局安装，运行 `npm install -g @fonecc/skill-trigger`，然后直接执行 `skill-trigger ./skills`。
 
-`init` 为每个 Skill 生成两条正样本和两条负样本，写入 `skills/evals/trigger-cases.json`。把模板换成真实请求，再运行第一条命令。只有 `init --force` 会覆盖已有用例。
+`init` 为每个 Skill 生成两条正样本和两条负样本，写入 `skills/evals/trigger-cases.json`。请把模板换成真实请求。只有 `init --force` 会覆盖已有用例。
+
+**先确认哪些 Skill 参与了路由。** 即使没有评测用例，`Routing eligible: X/Y` 也会显示可参与路由的数量和发现的文件总数。JSON 对应 `discovery.eligible`、`discovery.discovered` 和 `discovery.blocked`。同一文件按 `duplicate-name`、`name-format`、`frontmatter-valid` 的优先顺序只统计一次阻断原因，完整错误仍在 `skills[].errors` 中。同名声明会全部被排除，独立发行的目录建议分别扫描。描述超长等其他规范错误不会直接阻止参与路由。
+
+**解释本地路由失败的原因：** `npx @fonecc/skill-trigger ./skills --explain`
+
+每条用例评测一个**主要 Skill** 或 `NONE`，不模拟完整的多步执行。对于跨格式任务，先确定希望哪个 Skill 主导。`--explain` 展示排名前两位的候选，以及期望 Skill 的排名和得分，即使它排在更后面或未匹配。先看命中词、名称和短语奖励、覆盖率折扣、排除惩罚及阈值，再决定是否修改描述。它解释的是本地模拟结果，不是客户端内部的路由决策。
+
+失败分为 `FALSE_TRIGGER`（预期不触发）、`WRONG_SKILL`（选错 Skill），以及未选中任何 Skill 时的 `NO_MATCH`（无匹配）、`BELOW_THRESHOLD`（低于阈值）或 `EXCLUDED`（被排除条件抑制）。终端和 Markdown 附带建议，JSON 详情在 `evaluation.collisions[].explanation` 中，`penalty` 表示实际扣分比例，期望目标未入榜或为 `NONE` 时 `expectedRank` 为 null。写回 README 的卡片不含解释。该选项仅用于本地检查，不支持 `init` 或 `--mode llm`。
+
+若期望 Skill 已发现但不能参与路由，`evaluation.collisions[].blockedBy` 会给出阻断原因，即使实际选中了其他 Skill。该用例仍计为失败；标签指向未发现的名称则属于用例配置错误。`--explain` 保留原有失败代码，并在 `explanation.signals` 中补充可同时出现的诊断提示：
+
+- `NOT_IN_CATALOG`：目标未进入候选目录。同名冲突还会显示 `DUPLICATE_NAME`。先解决阻断问题，再修改触发描述。
+- `LANGUAGE_MISMATCH`：目标未匹配，且请求和正向描述一方只使用汉字、另一方只使用拉丁字母。仅提示书写系统差异，不做语言判定或自动翻译。
+- `AMBIGUOUS_MATCH`：前两名得分均为正且都达到阈值，分差不超过第一名得分的 5%。完全相同时按名称排序。
+- `NAME_ONLY_MATCH`：请求并未显式调用 Skill，但完整命中规范化后的名称，且没有匹配到名称以外的任务词。
+
+这些提示不影响排名、准确率或退出码。
 
 **分享成绩。** 将以下锚点放入 README。最后一条命令只更新锚点之间的内容。工具优先查找 `skills/README.md`，再查找项目根目录的 README。没有锚点时只输出可粘贴的片段。
 
@@ -60,7 +79,7 @@ npx @fonecc/skill-trigger ./skills --update-readme README.md
 
 也支持 `expectedSkills` 数组：`[]` 表示不触发，`["code-review"]` 表示触发指定的一个 Skill。`shouldActivate` 只针对 `skill` 字段指定的对象，设为 `false` 时仍可要求触发另一个 Skill。
 
-- **本地路由：** BM25 对名称和描述打分，支持中英混排。降低零散匹配的权重，忽略明确标为范围外的任务。用 `Not for ...` 或“不适用于”排除任务。`--threshold` 设置最低匹配分。描述的 Jaccard 相似度超过 0.45 即告警，无需评测用例。
+- **本地路由：** BM25 对名称和描述打分，支持中英混排。降低零散匹配的权重，忽略明确标为范围外的任务。`Not for ...`、`Do not trigger for ...` 或“不适用于”等显式排除项会扣分，完整命中一项则否决候选。`Do not trigger when ...`、`Skip if ...` 或“当……时不要触发”等条件句不参与正向匹配，也不会按关键词否决；本地路由不判断条件是否成立。`--threshold` 设置最低匹配分。描述的 Jaccard 相似度超过 0.45 即告警，无需评测用例。
 - **模型路由：** 设置 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY` 或 `GEMINI_API_KEY`，也可使用 `--mode llm --provider cli --cmd "claude -p"`。只向路由器提供名称、描述和当前查询。`--model` 指定模型，`OPENAI_BASE_URL` 接入兼容服务。
 - **输出：** `--format json` 供 CI 读取，`--format markdown --badge` 生成报告，`NO_COLOR=1` 关闭颜色。写回 README 的内容不含查询原文和诊断详情。
 - **复现首屏成绩：** 在本仓库运行 `node bin/skill-trigger.mjs test/fixtures/skills --format markdown --badge`。
@@ -80,13 +99,14 @@ npx @fonecc/skill-trigger ./skills --update-readme README.md
 | `body-length` | 正文达到 500 行时提示拆分。 |
 | `duplicate-name` | Skill 名称不得重复。 |
 
+前置元数据由零依赖的 YAML 子集解析器读取，不是通用 YAML 加载器。支持嵌套映射、分行列表（包括映射项）、单行标量列表、引号字符串、缩进换行的普通文本和 `|`/`>` 块。`name` 和 `description` 仍须为字符串。值含 `: ` 时可使用引号或块文本。
+
 | Token 等级 | A | B | C | D |
 | --- | ---: | ---: | ---: | ---: |
 | 常驻：名称和描述 | ≤120 | ≤200 | ≤300 | >300 |
 | 触发后加载：正文 | ≤2,500 | ≤4,500 | ≤7,000 | >7,000 |
-| 效率得分 | 100% | 75% | 50% | 25% |
 
-两项取较差等级。按需加载的 `references/` 不扣分。规范检查、预算估算和路由指标独立展示。没有用例时显示未评测；本地及 LLM 路由指标不代表原生 Skill 触发效果。
+预算等级取两项中较差的等级，不代表 Skill 质量。按需加载的 `references/` 不计入等级。规范检查、预算估算和路由指标独立展示。没有用例时显示未评测；本地及 LLM 路由指标不代表原生 Skill 触发效果。
 
 JSON 报告不再包含项目级 `score` 和 `grade`；预算等级见 `skills[].grade`，路由指标见 `evaluation`。
 

@@ -1,0 +1,62 @@
+{
+  "codex": [
+    ["mention","Is Figma listed on a stock exchange?","Figma 是上市公司吗？"],
+    ["mention","What did the word playwright mean before it was used for software?","playwright 这个词用作软件名之前是什么意思？"],
+    ["mention","Is linear algebra a prerequisite for calculus?","学微积分之前需要学线性代数吗？"],
+    ["unrelated","Why do flamingos look pink?","火烈鸟为什么是粉色的？"]
+  ],
+  "codex-system": [
+    ["mention","What is the plural of plugin?","plugin 的复数是什么？"],
+    ["mention","What does an installer do in a furniture store?","家具店里的安装师傅是做什么的？"],
+    ["mention","Does the term image quality refer only to resolution?","图像质量只取决于分辨率吗？"],
+    ["unrelated","How many centimeters are in a meter?","一米有多少厘米？"]
+  ],
+  "claude": [
+    ["mention","What do the initials PDF mean?","PDF 这三个字母代表什么？"],
+    ["mention","Where does the word spreadsheet come from?","spreadsheet 这个词的来历是什么？"],
+    ["mention","What year did Slack go public?","Slack 是哪一年上市的？"],
+    ["unrelated","How long is a leap year?","闰年有多少天？"]
+  ],
+  "gemini": [
+    ["mention","Which stars are the brightest in the constellation Gemini?","双子座里最亮的是哪几颗星？"],
+    ["mention","Which astronauts flew on Gemini 4?","哪几位宇航员乘坐过双子座 4 号？"],
+    ["mention","What is the plural of genie in English?","英语里 genie 的复数是什么？"],
+    ["unrelated","Why do cats purr?","猫为什么会发出呼噜声？"]
+  ],
+  "vercel": [
+    ["mention","Where is Vercel headquartered?","Vercel 总部在哪里？"],
+    ["mention","What was Vercel called before the rebrand?","Vercel 更名前叫什么？"],
+    ["mention","Does UI stand for user interface?","UI 指的是用户界面吗？"],
+    ["unrelated","What causes a lunar eclipse?","月食是怎么形成的？"]
+  ],
+  "superpowers": [
+    ["mention","Who coined the term brainstorming?","头脑风暴这个词是谁提出的？"],
+    ["mention","What is the history of test-driven development?","测试驱动开发的历史是怎样的？"],
+    ["mention","Is code review normally counted as billable time?","代码审查通常算计费工时吗？"],
+    ["unrelated","How many sides does an octagon have?","八边形有几条边？"]
+  ],
+  "matt": [
+    ["mention","What does PR mean in a marathon result?","马拉松成绩里的 PR 是什么意思？"],
+    ["mention","When did retro furniture become fashionable?","复古家具是什么时候流行起来的？"],
+    ["mention","How does triage work in a hospital waiting room?","医院候诊室是怎么分诊的？"],
+    ["unrelated","Which planet is closest to the Sun?","离太阳最近的是哪颗行星？"]
+  ],
+  "remotion": [
+    ["mention","Who founded Remotion?","Remotion 是谁创立的？"],
+    ["mention","Is Remotion a registered trademark?","Remotion 是注册商标吗？"],
+    ["mention","Where was the first film studio built?","第一家电影制片厂建在哪里？"],
+    ["unrelated","What is the freezing point of water?","水的冰点是多少？"]
+  ],
+  "azure": [
+    ["mention","Is azure closer to blue or green?","天蓝色更接近蓝色还是绿色？"],
+    ["mention","When was Microsoft Azure first announced?","微软最早是什么时候公布 Azure 的？"],
+    ["mention","What is the seating capacity of Wembley Stadium?","温布利球场可以坐多少人？"],
+    ["unrelated","How many grams are in a kilogram?","一千克等于多少克？"]
+  ],
+  "hf": [
+    ["mention","What does the hugging face emoji mean?","拥抱表情符号是什么意思？"],
+    ["mention","Is Hugging Face a publicly traded company?","Hugging Face 是上市公司吗？"],
+    ["mention","What does GPU stand for?","GPU 是什么的缩写？"],
+    ["unrelated","What are the largest species of whales?","体型最大的鲸有哪些？"]
+  ]
+}

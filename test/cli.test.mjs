@@ -88,6 +88,9 @@ test('check reports line numbers, audits remaining skills and skips missing defa
   assert.equal(report.mode, 'local');
   assert.ok(Number.isInteger(report.durationMs) && report.durationMs >= 0);
   assert.equal(report.skills.length, 2);
+  assert.deepEqual(report.discovery, { discovered: 2, eligible: 1,
+    blocked: { 'frontmatter-valid': 1, 'name-format': 0, 'duplicate-name': 0 } });
+  assert.match(terminal.stdout, /Routing eligible: 1\/2 .*Blocked by frontmatter: 1/);
   assert.equal(report.skills[0].errors[0].ruleId, 'frontmatter-valid');
   assert.equal(report.skills[0].errors[0].severity, 'error');
   assert.equal(report.skills[1].name, 'review');
@@ -97,6 +100,74 @@ test('check reports line numbers, audits remaining skills and skips missing defa
   assert.equal(report.totalAlwaysOnTokens, report.skills.reduce((n, s) => n + s.alwaysOnTokens, 0));
   assert.equal(report.totalEstimatedTokens, report.skills.reduce((n, s) => n + s.estimatedTokens, 0));
   assert.equal(report.evaluation, null);
+});
+
+test('reports eligibility before accuracy, counting one blocker per file without suppressing lint errors', t => {
+  const root = project(t);
+  const write = (dir, text) => {
+    mkdirSync(join(root, dir), { recursive: true });
+    writeFileSync(join(root, dir, 'SKILL.md'), `---\n${text}\n---\n# Body\n`);
+  };
+  write('left/pdf', 'name: pdf\ndescription: Read PDF files.');
+  write('right/pdf', 'name: pdf\ndescription: Write PDF files.');
+  write('components', 'name: library-components\ndescription:\n  Refactor React components with\n  many boolean props.');
+  write('bad', 'name: broken\ndescription: "unfinished');
+  write('invalid', 'name: invalid\ndescription: Read invoices\nmetadata:\n  bins: [one,,two]');
+  write('billing', `name: billing\ndescription: ${'x'.repeat(1025)}`);
+  write('calendar', 'name: calendar\ndescription: Schedule meetings.\nmetadata:\n  requires:\n    bins:\n      - gws');
+  writeFileSync(join(root, 'cases.json'), JSON.stringify([
+    { prompt: '/calendar', expectedSkill: 'calendar' },
+    { prompt: '/billing', expectedSkill: 'billing' },
+    { prompt: '/calendar', expectedSkill: 'pdf' },
+    { prompt: 'Refactor components', expectedSkill: 'library-components' },
+    { prompt: 'Tickets', expectedSkill: 'invalid' },
+  ]));
+  const args = ['--eval', 'cases.json'];
+  const plain = run(root, ...args);
+  assert.equal(plain.status, 1);
+  assert.match(plain.stdout, /Fix: pdf is not in the routing catalog. Resolve duplicate-name first/);
+  const result = run(root, ...args, '--explain', '--format', 'json');
+  assert.equal(result.status, 1);
+  const { skills, discovery, evaluation } = JSON.parse(result.stdout);
+  assert.deepEqual(discovery, { discovered: 7, eligible: 2,
+    blocked: { 'duplicate-name': 2, 'name-format': 2, 'frontmatter-valid': 1 } });
+  assert.equal(skills.find(s => s.name === 'broken').errors.length, 2);
+  const components = skills.find(s => s.name === 'library-components');
+  assert.deepEqual(components.errors.map(e => e.ruleId), ['name-format']);
+  assert.equal(components.frontmatter.description, 'Refactor React components with many boolean props.');
+  assert.deepEqual(skills.find(s => s.name === 'calendar').frontmatter.metadata.requires.bins, ['gws']);
+  assert.equal(evaluation.passed, 2);
+  assert.equal(evaluation.total, 5);
+  assert.deepEqual(evaluation.collisions.map(c => c.blockedBy), ['duplicate-name', 'name-format', 'frontmatter-valid']);
+  for (const format of ['terminal', 'markdown']) {
+    const { stdout } = run(root, ...args, '--explain', '--format', format);
+    assert.match(stdout, /Routing eligible: 2\/7/);
+    assert.ok(stdout.indexOf('Routing eligible:') < stdout.indexOf('Accuracy:'));
+    assert.match(stdout, /Blocked by frontmatter: 1/);
+    assert.match(stdout, /Blocked by name format: 2/);
+    assert.match(stdout, /Blocked by duplicate name: 2/);
+    assert.match(stdout, /NOT_IN_CATALOG/);
+    assert.match(stdout, /DUPLICATE_NAME/);
+    assert.match(stdout, /pdf \(expected\): not in routing catalog \(duplicate-name\)/);
+  }
+});
+
+test('signals are local failure diagnostics, not new strict checks or public README content', t => {
+  const root = project(t);
+  addSkill(root, 'pdf', 'Read invoices and extract text from PDF files when a document is scanned.');
+  writeFileSync(join(root, 'cases.json'), JSON.stringify([
+    { prompt: 'What does PDF stand for?', expectedSkill: null },
+    { prompt: '提取文件中的文字', expectedSkill: 'pdf' },
+  ]));
+  const file = join(root, 'README.md');
+  writeFileSync(file, `${startMarker}\n${endMarker}`);
+  const args = ['--eval', 'cases.json', '--explain', '--strict', '--min-accuracy', '0'];
+  const terminal = run(root, ...args, '--update-readme', 'README.md');
+  assert.equal(terminal.status, 0, terminal.stdout);
+  assert.match(terminal.stdout, /\[FALSE_TRIGGER\] \[NAME_ONLY_MATCH\]/);
+  assert.match(terminal.stdout, /\[NO_MATCH\] \[LANGUAGE_MISMATCH\]/);
+  assert.match(run(root, ...args, '--format', 'markdown').stdout, /`LANGUAGE_MISMATCH`/);
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /LANGUAGE_MISMATCH|NAME_ONLY_MATCH|translate|stand for|提取/);
 });
 
 test('init creates two positive and two negative templates per skill and protects edits without --force', t => {
@@ -458,6 +529,51 @@ test('diagnoses all three routing failures without publishing prompts in a READM
   const updated = readFileSync(file, 'utf8');
   assert.match(updated, /Local%20routing%3A%200%25-0969da/);
   assert.doesNotMatch(updated, /Private|Collision matrix|SKILL\.md|\d+ ms/);
+});
+
+test('--explain only annotates local failures and never publishes diagnostics to a README', t => {
+  const root = project(t);
+  addSkill(root, 'reports', 'Generate accounting reports when the finance team requests a summary. Not for <payroll>.');
+  const cases = [
+    { id: 'ok', prompt: '/reports', expectedSkill: 'reports' },
+    { id: 'extra', prompt: '/reports', expectedSkill: null },
+    { id: 'veto', prompt: '/reports payroll', expectedSkill: 'reports' },
+    { id: 'weak', prompt: 'Private request', expectedSkill: 'reports' },
+    { id: 'miss', prompt: 'Private itinerary', expectedSkill: 'reports' },
+  ];
+  writeFileSync(join(root, 'cases.json'), JSON.stringify(cases));
+  const args = ['--eval', 'cases.json', '--strict'];
+  const plain = run(root, ...args, '--format', 'json');
+  assert.equal(plain.status, 1);
+  assert.doesNotMatch(plain.stdout, /"explanation"|"candidates"/);
+  const terminal = run(root, ...args, '--explain');
+  assert.equal(terminal.status, plain.status);
+  assert.match(terminal.stdout, /\[FALSE_TRIGGER\]/);
+  assert.match(terminal.stdout, /#1 reports \(expected\): 0\.000 .*invocation \+.*name \+.*exclusion "<payroll>" -100\.0%/);
+  assert.match(terminal.stdout, /reports \(expected\): unranked/);
+  assert.match(terminal.stdout, /Suggestion: .*positive terms/);
+  const md = run(root, ...args, '--explain', '--format', 'markdown');
+  assert.match(md.stdout, /`EXCLUDED`/);
+  assert.match(md.stdout, /&lt;payroll&gt;/);
+  assert.doesNotMatch(md.stdout, /<payroll>/);
+  const file = join(root, 'README.md');
+  writeFileSync(file, `${startMarker}\n${endMarker}`);
+  const json = run(root, ...args, '--explain', '--format', 'json', '--update-readme', 'README.md');
+  const { evaluation } = JSON.parse(json.stdout);
+  assert.deepEqual(evaluation.cases, JSON.parse(plain.stdout).evaluation.cases);
+  assert.deepEqual(evaluation.collisions.map(c => c.explanation.code), ['FALSE_TRIGGER', 'EXCLUDED', 'BELOW_THRESHOLD', 'NO_MATCH']);
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /EXCLUDED|payroll|Private|Suggestion|Diagnostics/);
+});
+
+test('--explain documents local-only usage and preserves the no-cases hint', t => {
+  const root = project(t);
+  assert.match(run(root, '--help').stdout, /--explain.*local/);
+  assert.match(run(root, '--explain').stdout, /No trigger cases/);
+  for (const args of [['init'], ['--mode', 'llm']]) {
+    const invalid = run(root, ...args, '--explain');
+    assert.equal(invalid.status, 2);
+    assert.match(invalid.stderr, /--explain requires/);
+  }
 });
 
 test('honors --threshold and exits cleanly with an export hint when the selected key is missing', t => {

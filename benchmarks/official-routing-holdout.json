@@ -1,0 +1,22 @@
+[
+  {"prompt":"Merge the signed contract and its annex into one PDF and add page numbers.","expectedSkill":"pdf"},
+  {"prompt":"Convert the attached PPTX to a searchable PDF.","expectedSkill":"pdf"},
+  {"prompt":"Turn the appendix of the annual PDF into a single PPTX slide.","expectedSkill":"pptx"},
+  {"prompt":"Update the speaker notes in my quarterly deck.","expectedSkill":"pptx"},
+  {"prompt":"I have spreadsheets as reference; create a Word document summarizing last season.","expectedSkill":"docx"},
+  {"prompt":"Please replace the old logo in the .docx letterhead.","expectedSkill":"docx"},
+  {"prompt":"Using bank statements as source, produce a spreadsheet with the totals in an xlsx file.","expectedSkill":"xlsx"},
+  {"prompt":"修复这份 CSV 中的缺失表头，交给我一个可下载的 .xlsx。","expectedSkill":"xlsx"},
+  {"prompt":"Make a generative art sketch with p5.js flow fields and seeded randomness.","expectedSkill":"algorithmic-art"},
+  {"prompt":"Put together an internal communications FAQ for the new office policy.","expectedSkill":"internal-comms"},
+  {"prompt":"Capture browser screenshots of the error dialog on my local web application.","expectedSkill":"webapp-testing"},
+  {"prompt":"Apply our Anthropic brand colors and typography to this existing project page.","expectedSkill":"brand-guidelines"},
+  {"prompt":"Make a small standalone PNG poster advertising the gardening club.","expectedSkill":"canvas-design"},
+  {"prompt":"What is the history of the PDF standard? No documents to read or create.","expectedSkill":null},
+  {"prompt":"Is PPTX a newer file extension than PPT?","expectedSkill":null},
+  {"prompt":"The Word document is already finished. Calculate the tip for a $92 dinner.","expectedSkill":null},
+  {"prompt":"I read an article about Slack. When did the company launch?","expectedSkill":null},
+  {"prompt":"What is an isosceles triangle?","expectedSkill":null},
+  {"prompt":"What's the keyboard shortcut to zoom in on Windows?","expectedSkill":null},
+  {"prompt":"地球和火星哪一个离太阳更近？","expectedSkill":null}
+]

@@ -22,6 +22,7 @@ Options:
   --force                           Overwrite an existing case file with init
   --mode local|llm                  Use offline BM25 (default) or an LLM router
   --threshold <score>               Minimum local score (default: auto)
+  --explain                         Show why failed local cases matched or missed
   --provider <name>                 openai, anthropic, gemini or cli (default: detect from keys)
   --model <name>                    Override the API provider's model
   --cmd <command>                   Read a routing decision from a CLI, e.g. "claude -p"
@@ -49,6 +50,7 @@ async function main() {
       force: { type: 'boolean' },
       mode: { type: 'string', default: 'local' },
       threshold: { type: 'string' },
+      explain: { type: 'boolean' },
       provider: { type: 'string' },
       model: { type: 'string' },
       cmd: { type: 'string' },
@@ -71,6 +73,7 @@ async function main() {
   const command = ['check', 'init'].includes(positionals[0]) ? positionals.shift() : 'check';
   if (positionals.length > 1) throw new Error('Usage: skill-trigger [check|init] [dir] [options]');
   if (values.force && command !== 'init') throw new Error('--force requires init.');
+  if (values.explain && command !== 'check') throw new Error('--explain requires check.');
   if (!['local', 'llm'].includes(values.mode)) throw new Error('--mode must be local or llm.');
   if (!['terminal', 'markdown', 'json'].includes(values.format)) throw new Error('--format must be terminal, markdown or json.');
   if (values.eval === '' || values['update-readme'] === '') throw new Error('File paths cannot be empty.');
