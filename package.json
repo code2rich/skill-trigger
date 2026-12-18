@@ -1,6 +1,6 @@
 {
   "name": "@fonecc/skill-trigger",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -37,7 +37,12 @@
   "bin": {
     "skill-trigger": "./bin/skill-trigger.mjs"
   },
-  "files": ["bin/", "src/", "README.md", "LICENSE"],
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "test": "node --test"
   }
