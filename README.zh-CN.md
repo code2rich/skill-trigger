@@ -2,6 +2,12 @@
 
 skill-trigger 是一款零依赖的 Node.js 命令行工具，按 Agent Skills 规范检查 `SKILL.md` 文件，估算渐进式披露各阶段的 Token 预算，检测多个 Skill 之间的触发冲突，并为 Claude Code、Cursor、Codex 和 Antigravity 评测 Skill 路由准确率。
 
+![运行 npx @fonecc/skill-trigger ./skills --explain 的终端截图，5 条本地用例中出现 1 次 WRONG_SKILL 冲突](./assets/skill-trigger-explain.png)
+
+**“Convert speech to text.” 为什么触发了 `speech`？** 本地路由在 [5 条用例](./benchmarks/speech-routing-cases.json) 中只选错了这一条。[OpenAI 的两个 Skill](https://github.com/openai/skills/tree/49f948faa9258a0c61caceaf225e179651397431/skills/.curated) 都匹配到了 “speech” 和 “text”。`--explain` 显示，名称匹配给 `speech` 加了 1.386 分，让它超过了触发阈值。
+
+**示例项目评测结果**
+
 [![skill-trigger](https://img.shields.io/badge/skill--trigger-Local%20routing%3A%20100%25-0969da)](https://github.com/fonecc/skill-trigger) · [示例 Skill](./test/fixtures/skills) · [12 条评测用例](./test/fixtures/skills/evals/trigger-cases.json) · [English](./README.md)
 
 Routing eligible: 3/3

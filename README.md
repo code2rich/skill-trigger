@@ -2,6 +2,12 @@
 
 skill-trigger is a zero-dependency Node.js CLI that validates SKILL.md files against the Agent Skills specification, estimates progressive-disclosure token budgets, detects multi-skill trigger collisions, and benchmarks routing accuracy for Claude Code, Cursor, Codex, and Antigravity.
 
+![Terminal output from npx @fonecc/skill-trigger ./skills --explain showing one WRONG_SKILL collision in five local cases](./assets/skill-trigger-explain.png)
+
+**Why did “Convert speech to text.” trigger `speech`?** The local router missed one of [five test cases](./benchmarks/speech-routing-cases.json). Both [OpenAI skills](https://github.com/openai/skills/tree/49f948faa9258a0c61caceaf225e179651397431/skills/.curated) matched “speech” and “text” on this prompt. `--explain` shows the 1.386-point name bonus that pushed `speech` above the cutoff.
+
+**Sample project results**
+
 [![skill-trigger](https://img.shields.io/badge/skill--trigger-Local%20routing%3A%20100%25-0969da)](https://github.com/fonecc/skill-trigger) · [Sample skills](./test/fixtures/skills) · [12 test prompts](./test/fixtures/skills/evals/trigger-cases.json) · [Simplified Chinese](./README.zh-CN.md)
 
 Routing eligible: 3/3

@@ -1,0 +1,7 @@
+[
+  { "prompt": "Generate a voiceover for this video.", "expectedSkill": "speech" },
+  { "prompt": "Label the speakers in this interview.", "expectedSkill": "transcribe" },
+  { "prompt": "Transcribe the audio file.", "expectedSkill": "transcribe" },
+  { "prompt": "Translate this poem.", "expectedSkill": null },
+  { "prompt": "Convert speech to text.", "expectedSkill": "transcribe" }
+]
