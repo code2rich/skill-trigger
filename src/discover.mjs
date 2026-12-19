@@ -216,7 +216,7 @@ function markdownLinkLines(body, firstLine) {
   let fence;
   for (const line of body.split('\n')) {
     lineNumber++;
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    const marker = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(line)?.[1];
     if (fence) {
       if (marker?.startsWith(fence) && line.trim() === marker) fence = undefined;
       continue;

@@ -86,7 +86,7 @@ export function splitTriggerText(description) {
     if (match.groups.conditional) {
       conditions.push(sentence.slice(match.index));
     } else {
-      const excluded = sentence.slice(match.index + match[0].length);
+      const excluded = sentence.slice(match.index + match[0].length).replace(/^[:：\s]+/u, '');
       exclusions.push(...excluded.split(/\b(?:or|and)\b|[,/，、]/iu).map(s => s.trim()).filter(Boolean));
     }
   }

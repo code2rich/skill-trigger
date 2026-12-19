@@ -3,8 +3,9 @@ import { basename, resolve } from 'node:path';
 import { readSkill } from '../src/discover.mjs';
 import { lintSkill } from '../src/lint-tokens.mjs';
 
-const file = resolve(process.argv[2]);
-if (basename(file) === 'SKILL.md' && lstatSync(file).isFile()) {
+const target = process.argv[2];
+const file = target && resolve(target);
+if (file && basename(file) === 'SKILL.md' && lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
   const findings = lintSkill(readSkill(file));
   if (findings.length) {
     const { line, ruleId, message } = findings[0];

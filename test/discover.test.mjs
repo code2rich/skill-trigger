@@ -252,3 +252,87 @@ test('discovers nested and hidden skill directories while skipping build output,
   assert.deepEqual(found.map(s => s.filePath), dirs.map(dir => join(root, dir, 'SKILL.md')).sort());
   assert.deepEqual(discoverSkills(join(root, 'skills/lint')).map(s => s.name), ['lint']);
 });
+
+test('handles empty files, empty frontmatter, CR line endings and delimiter whitespace', () => {
+  for (const empty of ['', '   \n\t\n', '\n---\nname: a\n---']) {
+    const res = parseFrontmatter(empty);
+    assert.equal(res.errors[0].code, 'MISSING_FRONTMATTER');
+    assert.equal(res.errors[0].line, 1);
+  }
+  const emptyFm = parseFrontmatter('---   \t\n---\t \n');
+  assert.deepEqual(emptyFm.errors, []);
+  assert.deepEqual(emptyFm.frontmatter, {});
+  assert.equal(emptyFm.body, '');
+  assert.equal(emptyFm.locations.body, 3);
+
+  const cr = parseFrontmatter('---\rname: cr-skill\rdescription: Standalone CR endings\r---\r# Body');
+  assert.deepEqual(cr.errors, []);
+  assert.equal(cr.frontmatter.name, 'cr-skill');
+  assert.equal(cr.frontmatter.description, 'Standalone CR endings');
+  assert.equal(cr.body, '# Body');
+  assert.equal(cr.lineCount, 5);
+});
+
+test('handles block scalar chomping indicators and empty values before closing delimiter', () => {
+  const { errors, frontmatter } = parseFrontmatter(`---
+name: blocks
+litPlus: |+
+  line1
+
+
+foldPlus: >+
+  line1
+  line2
+
+
+emptyBlock: |
+emptyKey:
+---`);
+  assert.deepEqual(errors, []);
+  assert.equal(frontmatter.litPlus, 'line1\n\n\n');
+  assert.equal(frontmatter.foldPlus, 'line1 line2\n\n\n');
+  assert.equal(frontmatter.emptyBlock, '');
+  assert.equal(frontmatter.emptyKey, '');
+});
+
+test('validates quoted scalar and inline list edge cases and rejects top-level __proto__', () => {
+  const valid = parseFrontmatter(`---
+emptyDouble: ""
+emptySingle: ''
+singleQuote: ''''
+unicode: "Hello \\u4e16\\u754c"
+trailingComma: [alpha, beta,]
+---`);
+  assert.deepEqual(valid.errors, []);
+  assert.deepEqual(valid.frontmatter, {
+    emptyDouble: '',
+    emptySingle: '',
+    singleQuote: "'",
+    unicode: 'Hello 世界',
+    trailingComma: ['alpha', 'beta'],
+  });
+
+  for (const [line, code] of [
+    ['name: "abc"extra', 'INVALID_QUOTE'],
+    ['name: "abc"#nospace', 'INVALID_QUOTE'],
+    ['name: [,]', 'INVALID_LIST'],
+    ['name: [a, b] extra', 'INVALID_LIST'],
+    ['__proto__: polluted', 'INVALID_FIELD'],
+    ['description: trailing colon:', 'UNQUOTED_COLON'],
+  ]) {
+    const { errors } = parseFrontmatter(`---\n${line}\n---`);
+    assert.deepEqual(errors.map(e => [e.code, e.line]), [[code, 2]], line);
+  }
+});
+
+test('does not treat inline triple-backtick code at column 0 as a fenced code block', () => {
+  const links = extractMarkdownLinks([
+    '```code``` and [Broken](missing.md)',
+    '~~~md',
+    '```',
+    '[Ignored](inside-tilde.md)',
+    '~~~',
+    '[After](after.md)',
+  ].join('\n'));
+  assert.deepEqual(links, ['missing.md', 'after.md']);
+});

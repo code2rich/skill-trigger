@@ -459,3 +459,63 @@ test('CLI provider passes prompt data on stdin and parses the subprocess decisio
   const router = createLLMRouter(catalog, { provider: 'cli', cmd: `"${process.execPath}" "${script}" -p` });
   assert.deepEqual(await router.route(prompt), { selectedSkill: 'lint', confidence: 1, reason: prompt });
 });
+
+test('descriptionOverlaps handles empty catalogs, empty/stopword/exclusion-only descriptions and identical skills', () => {
+  assert.deepEqual(descriptionOverlaps([]), []);
+  assert.deepEqual(descriptionOverlaps([{ name: 'only', description: 'Review code.' }]), []);
+  assert.deepEqual(descriptionOverlaps([
+    { name: 'empty-a', description: '' },
+    { name: 'empty-b', description: '   ' },
+    { name: 'stops', description: 'the and or for this skill' },
+    { name: 'excl-only', description: 'Not for billing or payroll.' },
+  ]), []);
+  assert.deepEqual(descriptionOverlaps([
+    { name: 'a', description: 'Reviewing pullRequests for APIs' },
+    { name: 'b', description: 'review pull-request for api' },
+  ]), [{ skills: ['a', 'b'], similarity: 1 }]);
+});
+
+test('descriptionOverlaps detects Chinese/CJK overlap and respects the strict 0.45 Jaccard boundary across many skills', () => {
+  const cjkOverlap = descriptionOverlaps([
+    { name: 'db-schema', description: '审核数据库迁移脚本与表结构变更' },
+    { name: 'db-index', description: '审核数据库迁移脚本与索引变更' },
+    { name: 'weather', description: '查询城市实时天气预报与空气质量' },
+  ]);
+  assert.equal(cjkOverlap.length, 1);
+  assert.deepEqual(cjkOverlap[0].skills, ['db-schema', 'db-index']);
+  assert.ok(cjkOverlap[0].similarity > 0.45);
+
+  // Exact 9/20 = 0.45 is excluded; 10/21 > 0.45 is included.
+  const terms = Array.from({ length: 30 }, (_, i) => `term${i}`);
+  const exact45 = descriptionOverlaps([
+    { name: 'a', description: terms.slice(0, 14).join(' ') },
+    { name: 'b', description: [...terms.slice(0, 9), ...terms.slice(14, 20)].join(' ') },
+  ]);
+  assert.deepEqual(exact45, []);
+
+  // Many distinct skills with one colliding pair.
+  const many = Array.from({ length: 24 }, (_, i) => ({
+    name: `skill-${String(i).padStart(2, '0')}`,
+    description: `Handle unique domain${i} workflow${i} artifact${i} pipeline${i}.`,
+  }));
+  many.push({ name: 'skill-dup', description: many[5].description });
+  const hits = descriptionOverlaps(many);
+  assert.deepEqual(hits, [{ skills: ['skill-05', 'skill-dup'], similarity: 1 }]);
+});
+
+test('createLocalRouter handles empty catalogs, punctuation/stopword prompts, case-insensitive invocations and invalid thresholds', () => {
+  assert.equal(createLocalRouter([]).route('review code').selectedSkill, 'NONE');
+  const router = createLocalRouter([
+    { name: 'code-review', description: 'Inspect pull requests for bugs and missing tests.' },
+  ]);
+  for (const prompt of ['', '   ', '!!! ??? ...', 'the and or for this skill']) {
+    const res = router.route(prompt);
+    assert.equal(res.selectedSkill, 'NONE', prompt);
+    assert.equal(res.score, 0, prompt);
+  }
+  assert.equal(router.route('/CODE-REVIEW').selectedSkill, 'code-review');
+  assert.equal(router.route('USE code-review!').selectedSkill, 'code-review');
+  for (const bad of [-0.01, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(() => createLocalRouter(catalog, { threshold: bad }), /threshold/);
+  }
+});

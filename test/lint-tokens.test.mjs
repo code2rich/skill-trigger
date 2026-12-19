@@ -252,3 +252,63 @@ test('auditTokens separates metadata, body and nested references without penaliz
   const [report] = lintSkills([skill]);
   assert.equal(report.estimatedTokens, expected.alwaysOnTokens + expected.bodyTokens);
 });
+
+test('estimateTokens handles non-strings, punctuation, emoji, code blocks and mixed scripts', () => {
+  for (const nonString of [null, undefined, 0, 42, {}, ['text']]) {
+    assert.equal(estimateTokens(nonString), 0);
+  }
+  assert.equal(estimateTokens('!@#$%'), 5);
+  assert.equal(estimateTokens('🚀🎉'), 2);
+  assert.equal(estimateTokens('中'), 2);
+  assert.equal(estimateTokens('中文'), 3);
+  assert.equal(estimateTokens('中文中'), 5);
+  // Indented code block counts whitespace in chars/4 and punctuation separately.
+  const code = '```js\n    const x = 1 + 2;\n```';
+  assert.ok(estimateTokens(code) >= 12);
+});
+
+test('auditTokens tolerates missing frontmatter fields, non-UTF-8 references and non-directory references path', t => {
+  const root = project(t);
+  const skill = skillAt(root, { source: '---\nname:\n  - bad\n---\n' });
+  const dir = dirname(skill.filePath);
+  // references as a file instead of a directory must not throw.
+  put(join(dir, 'references'), 'not a directory');
+  assert.deepEqual(auditTokens(skill), { alwaysOnTokens: 0, bodyTokens: 0, referenceTokens: 0, grade: 'A' });
+
+  const other = skillAt(root, { dir: 'utf8check', body: '' });
+  const otherDir = dirname(other.filePath);
+  put(join(otherDir, 'references/invalid-utf8.bin'), Buffer.from([0xff, 0xfe, 0xfd]));
+  put(join(otherDir, 'references/valid.md'), 'abcd');
+  assert.equal(auditTokens(other).referenceTokens, 1);
+});
+
+test('splitTriggerText strips leading colons after exclusions and handles smart apostrophes and empty tails', () => {
+  assert.deepEqual(splitTriggerText('Review code. Not for: billing, payroll.'), {
+    positive: 'Review code',
+    exclusions: ['billing', 'payroll'],
+    conditions: [],
+  });
+  assert.deepEqual(splitTriggerText('用于代码审查。不适用于：发布公告、文档翻译。'), {
+    positive: '用于代码审查',
+    exclusions: ['发布公告', '文档翻译'],
+    conditions: [],
+  });
+  assert.deepEqual(splitTriggerText('Review code. Don\u{2019}t use for billing.'), {
+    positive: 'Review code',
+    exclusions: ['billing'],
+    conditions: [],
+  });
+  assert.deepEqual(splitTriggerText('Review code. Not for.'), {
+    positive: 'Review code',
+    exclusions: [],
+    conditions: [],
+  });
+});
+
+test('broken-relative-links falls back safely on malformed percent-encoding', t => {
+  const root = project(t);
+  const skill = skillAt(root, { body: '[Percent](docs/100%valid.md)' });
+  assert.equal(rule(skill, 'broken-relative-links').length, 1);
+  put(join(dirname(skill.filePath), 'docs/100%valid.md'), '# ok');
+  assert.deepEqual(rule(skill, 'broken-relative-links'), []);
+});

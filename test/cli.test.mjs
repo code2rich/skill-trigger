@@ -693,3 +693,44 @@ test('LLM mode sends only the catalog and prompt once per distinct prompt', asyn
   assert.equal(result.passed, 2);
   assert.equal(request.mock.callCount(), 1);
 });
+
+test('CLI validates short flags, positional limits, empty paths and numeric option bounds with exit code 2', t => {
+  const root = project(t);
+  assert.equal(run(root, '-h').status, 0);
+  assert.equal(run(root, '-v').status, 0);
+  const invalidCases = [
+    [['--nonexistent'], /Unknown option/],
+    [['check', 'dir-a', 'dir-b'], /Usage:/],
+    [['--eval='], /cannot be empty/],
+    [['--update-readme='], /cannot be empty/],
+    [['--mode', 'llm', '--provider', 'unknown'], /--provider must be/],
+    [['--mode', 'llm', '--provider', 'openai', '--cmd', 'echo'], /--cmd requires the cli provider/],
+    [['--provider', 'openai'], /require --mode llm/],
+    [['--model', 'gpt-4o'], /require --mode llm/],
+    [['--cmd', 'claude -p'], /require --mode llm/],
+    [['--mode', 'llm', '--threshold', '1'], /--threshold requires --mode local/],
+    [['--concurrency', '0'], /--concurrency must be a positive integer/],
+    [['--concurrency', '1.5'], /--concurrency must be a positive integer/],
+    [['--timeout', '0'], /--timeout must be a positive integer/],
+    [['--timeout', 'abc'], /--timeout must be a positive integer/],
+  ];
+  for (const [args, pattern] of invalidCases) {
+    const res = run(root, ...args);
+    assert.equal(res.status, 2, args.join(' '));
+    assert.match(res.stderr, pattern, args.join(' '));
+  }
+  const overMax = runWithEnv(root, { OPENAI_API_KEY: 'test', NO_COLOR: '1' }, '--mode', 'llm', '--timeout', '2147483648');
+  assert.equal(overMax.status, 2);
+  assert.match(overMax.stderr, /max 2147483647/);
+});
+
+test('updateReadme still finds markers after inline triple-backtick code at column 0', t => {
+  const root = project(t);
+  addSkill(root, 'code-review', review);
+  const file = join(root, 'README.md');
+  writeFileSync(file, `# Demo\n\n\`\`\`inline\`\`\` text\n\n${startMarker}\nold\n${endMarker}\n`);
+  const res = run(root, '--update-readme', 'README.md', '--format', 'json');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(JSON.parse(res.stdout).readme.status, 'updated');
+  assert.match(readFileSync(file, 'utf8'), /Benchmarked with/);
+});

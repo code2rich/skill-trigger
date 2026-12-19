@@ -18,4 +18,6 @@ test('plugin lints only the requested SKILL.md and stays quiet when it is clean'
   assert.equal(lint(join(dir, 'README.md')), '');
   const clean = fileURLToPath(new URL('./fixtures/skills/code-review/SKILL.md', import.meta.url));
   assert.equal(lint(clean), '');
+  assert.equal(lint(join(dir, 'missing', 'SKILL.md')), '');
+  assert.equal(execFileSync(process.execPath, [helper], { encoding: 'utf8' }), '');
 });
