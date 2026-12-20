@@ -734,3 +734,15 @@ test('updateReadme still finds markers after inline triple-backtick code at colu
   assert.equal(JSON.parse(res.stdout).readme.status, 'updated');
   assert.match(readFileSync(file, 'utf8'), /Benchmarked with/);
 });
+
+test('updateReadme ignores markers inside multi-backtick inline code spans with inner backticks', t => {
+  const root = project(t);
+  addSkill(root, 'code-review', review);
+  const file = join(root, 'README.md');
+  const original = `\`\`\` \`${startMarker}\` \`\`\`\n\n## Keep me\n\n\`\`\` \`${endMarker}\` \`\`\`\n`;
+  writeFileSync(file, original);
+  const res = run(root, '--update-readme', 'README.md', '--format', 'json');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(JSON.parse(res.stdout).readme.status, 'missing-anchors');
+  assert.equal(readFileSync(file, 'utf8'), original);
+});

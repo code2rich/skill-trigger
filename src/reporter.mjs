@@ -271,11 +271,11 @@ function readmeMarkers(text) {
   // Documentation may show the markers in a fenced example or inline code.
   const markers = [];
   let fence;
-  for (const match of text.matchAll(/^\u{feff}? {0,3}(`{3,}(?=[^`\n]*$)|~{3,}).*$|`[^`\n]+`|<!-- skill-trigger:(start|end) -->/gmu)) {
+  for (const match of text.matchAll(/^\u{feff}? {0,3}(`{3,}(?=[^`\n]*$)|~{3,}).*$|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)|<!-- skill-trigger:(start|end) -->/gmu)) {
     if (match[1]) {
       if (!fence) fence = match[1];
       else if (match[1].startsWith(fence) && match[0].trim() === match[1]) fence = undefined;
-    } else if (!fence && match[2]) markers.push(match);
+    } else if (!fence && match[3]) markers.push(match);
   }
   return markers;
 }
