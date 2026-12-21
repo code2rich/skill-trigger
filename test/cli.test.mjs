@@ -746,3 +746,42 @@ test('updateReadme ignores markers inside multi-backtick inline code spans with 
   assert.equal(JSON.parse(res.stdout).readme.status, 'missing-anchors');
   assert.equal(readFileSync(file, 'utf8'), original);
 });
+
+test('updateReadme leaves markers inside wrapped code spans untouched', t => {
+  const root = project(t);
+  addSkill(root, 'code-review', review);
+  const file = join(root, 'README.md');
+  const original = [
+    '``` `start` = ' + startMarker,
+    '(opens the report) ```',
+    '',
+    '## Keep me',
+    '',
+    '``` `end` = ' + endMarker,
+    '(closes the report) ```',
+    '',
+  ].join('\n');
+  writeFileSync(file, original);
+  const res = run(root, '--update-readme', 'README.md', '--format', 'json');
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(JSON.parse(res.stdout).readme.status, 'missing-anchors');
+  assert.equal(readFileSync(file, 'utf8'), original);
+});
+
+test('updateReadme keeps wrapped examples and finds real markers across block boundaries', t => {
+  const root = project(t);
+  addSkill(root, 'code-review', review);
+  const file = join(root, 'README.md');
+  for (const boundary of ['', '## Results', '---', '~~~md\r\n~~~']) {
+    const before = ['Example: ``use ' + startMarker, 'and ' + endMarker + '``', '',
+      'Unmatched `', boundary, startMarker].join('\r\n');
+    const after = endMarker + '\r\nAnother `';
+    writeFileSync(file, before + '\r\nold\r\n' + after);
+    const res = run(root, '--update-readme', 'README.md', '--format', 'json');
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(JSON.parse(res.stdout).readme.status, 'updated');
+    const updated = readFileSync(file, 'utf8');
+    assert.ok(updated.startsWith(before + '\r\n## skill-trigger '));
+    assert.ok(updated.endsWith('\r\n' + after));
+  }
+});

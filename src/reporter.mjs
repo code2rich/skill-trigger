@@ -268,15 +268,38 @@ function scorecard(report, details = '') {
 }
 
 function readmeMarkers(text) {
-  // Documentation may show the markers in a fenced example or inline code.
   const markers = [];
-  let fence;
-  for (const match of text.matchAll(/^\u{feff}? {0,3}(`{3,}(?=[^`\n]*$)|~{3,}).*$|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)|<!-- skill-trigger:(start|end) -->/gmu)) {
-    if (match[1]) {
-      if (!fence) fence = match[1];
-      else if (match[1].startsWith(fence) && match[0].trim() === match[1]) fence = undefined;
-    } else if (!fence && match[3]) markers.push(match);
+  // A code span can wrap within a paragraph. Only an equal-length run closes it.
+  const inline = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|<!-- skill-trigger:(?:start|end) -->/gsu;
+  function scan(start, end) {
+    for (const match of text.slice(start, end).matchAll(inline)) {
+      if (match[1]) continue;
+      match.index += start;
+      markers.push(match);
+    }
   }
+
+  let fence;
+  let start = 0;
+  for (const match of text.matchAll(/^([^\r\n]*)(?:\r\n?|\n|$)/gm)) {
+    const line = match[1];
+    const marker = /^\u{feff}? {0,3}(`{3,}(?=[^`]*$)|~{3,})/u.exec(line)?.[1];
+    const next = match.index + match[0].length;
+    if (fence) {
+      if (marker?.startsWith(fence) && line.trim() === marker) fence = undefined;
+    } else if (marker) {
+      scan(start, match.index);
+      fence = marker;
+    } else if (/^\s*$|^ {0,3}(?:#{1,6}(?:\s|$)|(?:=+|-+|([*_-])(?:[ \t]*\1){2,})\s*$)/.test(line)) {
+      // Blank lines, headings and thematic breaks end the previous paragraph.
+      scan(start, match.index);
+      scan(match.index, next);
+    } else {
+      continue;
+    }
+    start = next;
+  }
+  scan(start, text.length);
   return markers;
 }
 
